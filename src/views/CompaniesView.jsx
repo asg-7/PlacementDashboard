@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import GapAnalyzer from '../components/cockpit/GapAnalyzer';
 
-export default function CompaniesView({ state, mutateState, addToast }) {
+export default function CompaniesView({ state, mutateState, addToast, onNavigate }) {
   const [subView, setSubView] = useState('companies'); // 'companies' | 'referrals'
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -188,6 +189,9 @@ export default function CompaniesView({ state, mutateState, addToast }) {
 
       {subView === 'companies' ? (
         <>
+          {/* COCKPIT GAP ANALYZER & APPLICATION FUNNEL */}
+          <GapAnalyzer state={state} onNavigate={onNavigate} addToast={addToast} />
+
           {/* PIPELINE STRIP */}
           <div className="g4" style={{ marginBottom: '20px' }}>
             {[

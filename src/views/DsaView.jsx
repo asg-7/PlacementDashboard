@@ -12,10 +12,14 @@ import ProblemRow from '../components/dsa/ProblemRow';
 import SourceBadge from '../components/dsa/SourceBadge';
 import DifficultyBar from '../components/dsa/DifficultyBar';
 import DsaMindmap from '../components/dsa/DsaMindmap';
+import PythonMasterPlan from '../components/dsa/PythonMasterPlan';
+import PatternMatrix from '../components/cockpit/PatternMatrix';
+import InterviewMode from '../components/cockpit/InterviewMode';
 
 export default function DsaView({ state, mutateState, addToast }) {
   // Tab State
-  const [tab, setTab] = useState('roadmap'); // 'roadmap', 'striver', 'neetcode', 'mock', 'aptitude', 'kits', 'mindmap'
+  const [tab, setTab] = useState('pythonMaster'); // 'pythonMaster', 'roadmap', 'striver', 'neetcode', 'mock', 'aptitude', 'kits', 'mindmap'
+  const [interviewModeActive, setInterviewModeActive] = useState(false);
 
   // Mindmap expansion and drawer states
   const [expandedNodes, setExpandedNodes] = useState(new Set());
@@ -846,6 +850,13 @@ export default function DsaView({ state, mutateState, addToast }) {
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button 
+            className="btn btn-danger" 
+            onClick={() => setInterviewModeActive(prev => !prev)}
+            style={{ fontSize: '12px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px', background: '#EF4444', borderColor: '#EF4444' }}
+          >
+            🔥 Interview Mode {interviewModeActive ? '(ON)' : '(OFF)'}
+          </button>
+          <button 
             className={`btn ${tab !== 'mindmap' ? 'btn-primary' : 'btn-ghost'}`} 
             onClick={() => tab === 'mindmap' && setTab('roadmap')}
             style={{ fontSize: '12px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px' }}
@@ -862,10 +873,26 @@ export default function DsaView({ state, mutateState, addToast }) {
         </div>
       </div>
 
+      {/* INTERVIEW MODE TIMED SCRATCHPAD OVERLAY */}
+      {interviewModeActive && (
+        <InterviewMode
+          problem={selectedProblem}
+          onClose={() => setInterviewModeActive(false)}
+          addToast={addToast}
+        />
+      )}
+
       {/* TOP TAB NAVIGATION BAR */}
       {tab !== 'mindmap' && (
         <>
           <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', marginBottom: '20px', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => setTab('pythonMaster')}
+              className={`ntab ${tab === 'pythonMaster' ? 'active' : ''}`}
+              style={{ paddingBottom: '12px', flex: 1, minWidth: '130px' }}
+            >
+              🐍 8-Week Python Plan
+            </button>
             <button
               onClick={() => setTab('roadmap')}
               className={`ntab ${tab === 'roadmap' ? 'active' : ''}`}
@@ -911,50 +938,59 @@ export default function DsaView({ state, mutateState, addToast }) {
           </div>
 
           {/* SOURCE FILTER CHIPS ROW */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginBottom: '20px', background: 'var(--bg2)', padding: '10px 14px', borderRadius: 'var(--rs)', border: '1px solid var(--border)' }}>
-            <span style={{ fontFamily: 'var(--mono)', fontSize: '10px', fontWeight: 700, color: 'var(--t3)', textTransform: 'uppercase', marginRight: '6px' }}>
-              Filters:
-            </span>
-            {[
-              { key: 'leetcode', label: 'LeetCode', color: '#FFA116' },
-              { key: 'neetcode', label: 'NeetCode', color: '#00E5FF' },
-              { key: 'striver', label: 'Striver TUF', color: '#B04AFF' },
-              { key: 'geeksforgeeks', label: 'GFG', color: '#2F8D46' },
-              { key: 'hackerrank', label: 'HackerRank', color: '#2EC866' }
-            ].map(chip => {
-              const isActive = activeSources.has(chip.key);
-              return (
-                <button
-                  key={chip.key}
-                  onClick={() => toggleSourceFilter(chip.key)}
-                  style={{
-                    background: isActive ? 'var(--surface)' : 'transparent',
-                    color: isActive ? 'var(--t1)' : 'var(--t3)',
-                    border: isActive ? `1.5px solid ${chip.color}` : '1.5px solid var(--border)',
-                    borderRadius: '20px',
-                    padding: '4px 12px',
-                    fontSize: '10px',
-                    fontWeight: 700,
-                    fontFamily: 'var(--mono)',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    transition: 'all 0.15s'
-                  }}
-                >
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: chip.color }}></span>
-                  {chip.label}
-                </button>
-              );
-            })}
-          </div>
+          {tab !== 'pythonMaster' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginBottom: '20px', background: 'var(--bg2)', padding: '10px 14px', borderRadius: 'var(--rs)', border: '1px solid var(--border)' }}>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: '10px', fontWeight: 700, color: 'var(--t3)', textTransform: 'uppercase', marginRight: '6px' }}>
+                Filters:
+              </span>
+              {[
+                { key: 'leetcode', label: 'LeetCode', color: '#FFA116' },
+                { key: 'neetcode', label: 'NeetCode', color: '#00E5FF' },
+                { key: 'striver', label: 'Striver TUF', color: '#B04AFF' },
+                { key: 'geeksforgeeks', label: 'GFG', color: '#2F8D46' },
+                { key: 'hackerrank', label: 'HackerRank', color: '#2EC866' }
+              ].map(chip => {
+                const isActive = activeSources.has(chip.key);
+                return (
+                  <button
+                    key={chip.key}
+                    onClick={() => toggleSourceFilter(chip.key)}
+                    style={{
+                      background: isActive ? 'var(--surface)' : 'transparent',
+                      color: isActive ? 'var(--t1)' : 'var(--t3)',
+                      border: isActive ? `1.5px solid ${chip.color}` : '1.5px solid var(--border)',
+                      borderRadius: '20px',
+                      padding: '4px 12px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      fontFamily: 'var(--mono)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: chip.color }}></span>
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </>
+      )}
+
+      {/* TAB 0: 8-WEEK PYTHON DSA MASTER PLAN */}
+      {tab === 'pythonMaster' && (
+        <PythonMasterPlan addToast={addToast} />
       )}
 
       {/* TAB 1: ROADMAP (GRID OF TOPIC CARDS WITH RADIAL PROGRESS) */}
       {tab === 'roadmap' && (
-        <div className="g3" style={{ gap: '16px' }}>
+        <>
+          <PatternMatrix state={state} addToast={addToast} />
+          <div className="g3" style={{ gap: '16px' }}>
           {dsaTopicsData.map(topic => {
             const stats = getRoadmapTopicStats(topic);
             return (
@@ -979,6 +1015,7 @@ export default function DsaView({ state, mutateState, addToast }) {
             );
           })}
         </div>
+        </>
       )}
 
       {/* TAB 2: STRIVER A2Z SHEET (LIST VIEW WITH GATED LOCKS) */}

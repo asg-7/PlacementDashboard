@@ -8,6 +8,8 @@ import ApplicationsView from './views/ApplicationsView';
 import HackathonsView from './views/HackathonsView';
 import CertificationsView from './views/CertificationsView';
 import DSAPatternView from './views/DSAPatternView';
+import DsaView from './views/DsaView';
+import HonestResetView from './views/HonestResetView';
 import ProjectsView from './views/ProjectsView';
 import YoutubeView from './views/YoutubeView';
 import RoadmapView from './views/RoadmapView';
@@ -16,6 +18,12 @@ import MLRoadmap from './views/MLRoadmap';
 import DailyTasksView from './views/DailyTasksView';
 import SystemDesignView from './views/SystemDesignView';
 import ProfileView from './views/ProfileView';
+
+// Cockpit HUD Components
+import CockpitHeader from './components/cockpit/CockpitHeader';
+import CommandBar from './components/cockpit/CommandBar';
+import ToastNotifier from './components/cockpit/ToastNotifier';
+import { migrateCockpitState } from './utils/localStorage_migrator';
 
 const STORAGE_KEY = 'placementOS.v2';
 
@@ -266,13 +274,15 @@ export default function App() {
           }
         }
         
-        return merged;
+        return migrateCockpitState(merged, SEED);
       }
     } catch (e) {
       console.error('Failed to load initial localStorage state', e);
     }
-    return JSON.parse(JSON.stringify(SEED));
+    return migrateCockpitState(null, SEED);
   });
+
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
 
   const [toast, setToast] = useState(null); // null or { message, color }
   const [clock, setClock] = useState({ time: '', dateStr: '' });
@@ -334,6 +344,7 @@ export default function App() {
 
   const VIEWS = [
     { id: 'dashboard',     label: 'Dashboard',    icon: '⬡' },
+    { id: 'honestReset',   label: 'Honest Reset', icon: '⚡' },
     { id: 'daily',         label: 'Daily Tasks',  icon: '📆' },
     { id: 'companies',     label: 'Companies',    icon: '◈' },
     { id: 'profile',      label: 'Profile',    icon: '👤' },
@@ -485,6 +496,7 @@ export default function App() {
             state={state}
             mutateState={mutateState}
             addToast={addToast}
+            onNavigate={setView}
           />
         );
       case 'profile':
@@ -519,9 +531,17 @@ export default function App() {
             addToast={addToast}
           />
         );
+      case 'honestReset':
+        return (
+          <HonestResetView
+            state={state}
+            mutateState={mutateState}
+            addToast={addToast}
+          />
+        );
       case 'dsa':
         return (
-          <DSAPatternView
+          <DsaView
             state={state}
             mutateState={mutateState}
             addToast={addToast}
@@ -546,6 +566,7 @@ export default function App() {
             mutateState={mutateState}
             addToast={addToast}
             resetProjectsOnly={handleResetProjectsOnly}
+            onNavigate={setView}
           />
         );
       case 'youtube':
@@ -578,33 +599,14 @@ export default function App() {
 
   return (
     <div className="shell">
-      {/* HEADER */}
-      <header className="hdr">
-        <div className="brand">
-          <div className="brand-mark">P.OS</div>
-          <div>
-            <div className="brand-name">Placement OS</div>
-            <div className="brand-sub">Execution cockpit</div>
-          </div>
-        </div>
-
-        <div className="hdr-center">
-          <div id="live-clock">
-            <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--t1)', letterSpacing: '2px' }}>{clock.time}</span>
-            <span style={{ fontSize: '9px', color: 'var(--t3)', letterSpacing: '.5px' }}>{clock.dateStr}</span>
-          </div>
-        </div>
-
-        <div className="hdr-actions">
-          <span id="score-badge" style={{ marginRight: '8px' }}>Exec Score: {execScore}%</span>
-          <button className="btn btn-ghost btn-xs" onClick={handleExportData}>Export</button>
-          <label className="btn btn-ghost btn-xs" style={{ cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center' }}>
-            Import
-            <input type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportData} />
-          </label>
-          <button className="btn btn-danger btn-xs" onClick={handleResetData}>Reset</button>
-        </div>
-      </header>
+      {/* COCKPIT HUD HEADER */}
+      <CockpitHeader
+        state={state}
+        onNavigate={setView}
+        onOpenCommandBar={() => setCommandBarOpen(true)}
+        onExportData={handleExportData}
+        onImportData={handleImportData}
+      />
 
       {/* NAVIGATION BAR */}
       <nav className="nav">
@@ -625,12 +627,17 @@ export default function App() {
         {renderViewContent()}
       </main>
 
-      {/* TOAST NOTIFICATION */}
-      {toast && (
-        <div className="toast" style={{ borderLeftColor: toast.color }}>
-          {toast.message}
-        </div>
-      )}
+      {/* GLOBAL COMMAND BAR (CTRL + K) */}
+      <CommandBar
+        isOpen={commandBarOpen}
+        onClose={() => setCommandBarOpen(false)}
+        onNavigate={setView}
+        mutateState={mutateState}
+        addToast={addToast}
+      />
+
+      {/* TOAST NOTIFICATIONS */}
+      <ToastNotifier toast={toast} />
     </div>
   );
 }

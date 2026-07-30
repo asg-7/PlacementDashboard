@@ -5,6 +5,9 @@ import { striverTopics } from '../data/striverSheet';
 import { mlPhasesData } from '../data/mlResources';
 import { dsaPatternsData } from '../data/dsaPatterns';
 import DsaMindmap from '../components/dsa/DsaMindmap';
+import HUDRadar from '../components/cockpit/HUDRadar';
+import ThreatDetector from '../components/cockpit/ThreatDetector';
+import TerminalActivityLog from '../components/cockpit/TerminalActivityLog';
 
 export default function DashboardView({ state, mutateState, onNavigate, todayContext, addToast, clearOverdueTasks }) {
   const s = state;
@@ -238,6 +241,10 @@ export default function DashboardView({ state, mutateState, onNavigate, todayCon
         )}
       </div>
 
+      {/* COCKPIT HUD 4-VECTOR RADAR & THREAT DETECTOR */}
+      <HUDRadar state={state} onNavigate={onNavigate} />
+      <ThreatDetector state={state} onNavigate={onNavigate} />
+
       {/* CGPA REMINDER NOTE */}
       <div className="card" style={{ background: 'var(--amber-dim)', border: '1px solid rgba(255, 184, 0, 0.25)', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '14px' }}>
         <div style={{ fontSize: '24px' }}>⚡</div>
@@ -250,6 +257,24 @@ export default function DashboardView({ state, mutateState, onNavigate, todayCon
             Compensate for higher-tier filters with: <strong>3+ live project deployments</strong> • <strong>3+ hackathon team submissions</strong> • <strong>IBM/Google certifications</strong>.
           </div>
         </div>
+      </div>
+
+      {/* HONEST RESET & AI-FREE STREAK BANNER */}
+      <div className="card" style={{ background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.08) 0%, rgba(245, 158, 11, 0.08) 100%)', border: '1px solid rgba(239, 68, 68, 0.3)', marginBottom: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ fontSize: '28px' }}>🔥</div>
+          <div>
+            <div style={{ fontWeight: 800, color: '#EF4444', fontSize: '13px', fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '1px' }}>
+              Honest Reset & AI-Free Interview Defense
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--t1)', marginTop: '2px', lineHeight: 1.4 }}>
+              Track your <strong>AI-Free streak</strong>, <strong>independent DSA solves (no hints/AI)</strong>, and <strong>project code defense readiness</strong> to conquer 15 LPA+ technical rounds.
+            </div>
+          </div>
+        </div>
+        <button className="btn btn-primary btn-sm" onClick={() => onNavigate('honestReset')} style={{ background: '#EF4444', borderColor: '#EF4444' }}>
+          Open Honest Reset Hub →
+        </button>
       </div>
 
       {/* GOLDMAN SACHS PREP CARD, APPLICATION COUNTER, & EXECUTION SCORE CONTAINER */}
@@ -851,6 +876,11 @@ export default function DashboardView({ state, mutateState, onNavigate, todayCon
           </button>
         </div>
       )}
+
+      {/* TERMINAL EXECUTION LOG (LIVE FEED) */}
+      <div style={{ marginTop: '20px' }}>
+        <TerminalActivityLog state={state} />
+      </div>
     </div>
   );
 }

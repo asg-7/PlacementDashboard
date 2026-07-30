@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import ProjectAutopsy from '../components/cockpit/ProjectAutopsy';
 
-export default function ProjectsView({ state, mutateState, addToast, resetProjectsOnly }) {
+export default function ProjectsView({ state, mutateState, addToast, resetProjectsOnly, onNavigate }) {
   const [editingProj, setEditingProj] = useState(null); // null if closed, {} for new, or project object for edit
   const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'completed', 'in progress', 'not started'
 
@@ -136,6 +137,9 @@ export default function ProjectsView({ state, mutateState, addToast, resetProjec
           </button>
         </div>
       )}
+
+      {/* AUTHENTICITY LOCK & PROJECT AUTOPSY QUIZ */}
+      <ProjectAutopsy state={state} onNavigate={onNavigate} addToast={addToast} />
 
       {/* Warning banner for missing live URLs */}
       {s.projects.filter(p => p.status === 'completed' && !p.liveUrl).length > 0 && (
