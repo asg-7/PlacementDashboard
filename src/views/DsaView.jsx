@@ -850,6 +850,16 @@ export default function DsaView({ state, mutateState, addToast }) {
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button 
+            className="btn btn-ghost"
+            onClick={() => {
+              setTab('kits');
+              setSyncPanelOpen(true);
+            }}
+            style={{ fontSize: '12px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px' }}
+          >
+            🔄 Sync Handles
+          </button>
+          <button 
             className="btn btn-danger" 
             onClick={() => setInterviewModeActive(prev => !prev)}
             style={{ fontSize: '12px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px', background: '#EF4444', borderColor: '#EF4444' }}
