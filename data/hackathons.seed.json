@@ -1,0 +1,14 @@
+{
+  "events": [],
+  "policy": "Only add events after checking the official event page. Never infer that an event is open from an old listing.",
+  "required_fields": [
+    "name",
+    "official_url",
+    "eligibility",
+    "registration_deadline",
+    "event_date",
+    "status",
+    "last_verified",
+    "source_notes"
+  ]
+}

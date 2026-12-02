@@ -1630,3 +1630,422 @@ tr:hover td { background: rgba(0, 229, 255, .02); }
   display: inline-block;
 }
 
+/* ============================================================
+   PLACEMENT OS 2027 — MVP LAYOUT & RESPONSIVE STYLES
+   ============================================================ */
+.mvp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 58px;
+  padding: 10px 24px;
+}
+.mvp-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mvp-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--electric), var(--violet));
+  color: #05080f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-weight: 800;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.mvp-brand-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--t1);
+}
+.mvp-brand-sub {
+  font-size: 11px;
+  color: var(--t3);
+  font-family: var(--mono);
+}
+.mvp-nav {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  white-space: nowrap;
+}
+.mvp-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mvp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mvp-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.mvp-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.mvp-checkpoints-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.mvp-checkpoint-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--rs);
+  padding: 12px;
+}
+.mvp-cp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.mvp-hero-row,
+.card-header-row,
+.mvp-job-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mvp-hero-actions,
+.mvp-job-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.mvp-eyebrow {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--electric);
+  letter-spacing: 0.8px;
+  margin-bottom: 4px;
+}
+.mvp-title {
+  font-size: 22px;
+  margin: 0 0 6px 0;
+  color: var(--t1);
+}
+.mvp-subtitle,
+.mvp-muted-note {
+  font-size: 12px;
+  color: var(--t2);
+  margin: 0;
+  line-height: 1.45;
+}
+.mvp-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--rs);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.mvp-banner-info {
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  color: var(--t1);
+}
+.mvp-banner-warn {
+  background: rgba(255, 184, 0, 0.1);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: var(--t1);
+}
+.mvp-banner-success {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--t1);
+}
+.mvp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.mvp-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mvp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--t2);
+}
+.mvp-page input,
+.mvp-page select,
+.mvp-page textarea {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  color: var(--t1);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.mvp-pill-row,
+.mvp-filters-row,
+.mvp-job-title-row,
+.mvp-job-meta-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.mvp-filters-row {
+  margin-top: 10px;
+}
+.mvp-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t1);
+  cursor: pointer;
+}
+.mvp-badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.mvp-badge-likely_eligible,
+.mvp-badge-ahead,
+.mvp-badge-ver-manually_confirmed,
+.mvp-badge-ver-auto_verified {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.mvp-badge-unclear,
+.mvp-badge-on_track,
+.mvp-badge-warn,
+.mvp-badge-ver-link_checked {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.mvp-badge-likely_ineligible,
+.mvp-badge-behind {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.mvp-badge-neutral,
+.mvp-badge-ver-unverified {
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--t2);
+  border: 1px solid var(--border2);
+}
+.mvp-company-pill {
+  font-size: 12px;
+  color: var(--electric);
+  font-weight: 600;
+}
+.mvp-elig-box {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mvp-benchmark-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(176, 74, 255, 0.08);
+  border: 1px solid rgba(176, 74, 255, 0.25);
+  font-size: 12px;
+}
+.mvp-jd-match {
+  background: rgba(0, 229, 255, 0.2);
+  color: var(--t1);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.mvp-jd-preview {
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.mvp-inline-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.mvp-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.mvp-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.mvp-bar {
+  height: 7px;
+  background: var(--bg3);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.mvp-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--electric), var(--green));
+}
+.mvp-action-list,
+.mvp-task-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mvp-action-row,
+.mvp-shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  flex-wrap: wrap;
+}
+.mvp-action-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mvp-empty {
+  text-align: center;
+  padding: 24px 16px;
+  color: var(--t2);
+  font-size: 13px;
+}
+.mvp-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.mvp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.mvp-table th,
+.mvp-table td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.mvp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.mvp-chip button {
+  background: none;
+  border: none;
+  color: var(--t2);
+  cursor: pointer;
+  padding: 0;
+  font-size: 14px;
+}
+.mvp-timer-display {
+  font-family: var(--mono);
+  font-size: 36px;
+  font-weight: 700;
+  color: var(--electric);
+  margin-top: 6px;
+}
+.mvp-offer-card {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.mvp-offer-item {
+  padding: 8px 10px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-top: 6px;
+}
+.mvp-link-btn {
+  background: none;
+  border: none;
+  color: var(--electric);
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  font-size: inherit;
+}
+
+@media (max-width: 1024px) {
+  .mvp-grid-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mvp-checkpoints-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .mvp-grid-2,
+  .mvp-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .mvp-grid-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mvp-checkpoints-grid {
+    grid-template-columns: 1fr;
+  }
+  .mvp-title {
+    font-size: 18px;
+  }
+  .ntab {
+    padding: 11px 12px;
+  }
+}
+
+

@@ -11,6 +11,21 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+
+# Personal data, exports, and private validation fixtures
+*.private.json
+eligibility-real-jds.private.json
+placement-os-*.json
+backups/
+
+# Test outputs
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 
 # Editor directories and files
 .vscode/*

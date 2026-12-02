@@ -1,0 +1,54 @@
+{
+  "source_policy": "Use exact URLs extracted from the existing application or supplied and checked by the user. Do not invent URLs.",
+  "resources": [
+    {
+      "name": "NeetCode",
+      "category": "DSA",
+      "url": "https://www.youtube.com/playlist?list=PLot-Xpkr5KC7ycmmNDS_n6GvESkf9G6He",
+      "verified": false,
+      "verification_note": "Extracted from src/data/seed.js (150 problem URLs also in src/data/neetcode150.js); live reachability check pending."
+    },
+    {
+      "name": "Striver A2Z",
+      "category": "DSA",
+      "url": "https://takeuforward.org/strivers-a2z-dsa-course/strivers-a2z-dsa-course-sheet-2",
+      "verified": false,
+      "verification_note": "Extracted from src/data/dsaMasterPlan.js; live reachability check pending."
+    },
+    {
+      "name": "LeetCode SQL 50",
+      "category": "SQL",
+      "url": null,
+      "verified": false,
+      "verification_note": "Not present in existing repository; link_pending user confirmation."
+    },
+    {
+      "name": "DataLemur",
+      "category": "SQL",
+      "url": null,
+      "verified": false,
+      "verification_note": "Not present in existing repository; link_pending user confirmation."
+    },
+    {
+      "name": "StatQuest",
+      "category": "ML",
+      "url": "https://www.youtube.com/playlist?list=PLblh5JKOoLUICTaGLRoHQDuF_7q2GfuJF",
+      "verified": false,
+      "verification_note": "Extracted from src/data/mlResources.js; live reachability check pending."
+    },
+    {
+      "name": "Kaggle Learn",
+      "category": "Data",
+      "url": "https://www.kaggle.com/learn/intro-to-machine-learning",
+      "verified": false,
+      "verification_note": "Extracted from src/data/mlResources.js; live reachability check pending."
+    },
+    {
+      "name": "System Design Primer",
+      "category": "System Design",
+      "url": null,
+      "verified": false,
+      "verification_note": "Not present in existing repository; link_pending user confirmation."
+    }
+  ]
+}
