@@ -1805,6 +1805,23 @@ tr:hover td { background: rgba(0, 229, 255, .02); }
   max-width: 100%;
   box-sizing: border-box;
 }
+.mvp-page input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--electric);
+}
+.mvp-page a:not(.btn) {
+  color: var(--electric);
+  text-decoration: underline;
+  word-break: break-word;
+}
+.mvp-page .btn {
+  justify-content: center;
+  text-align: center;
+}
 .mvp-pill-row,
 .mvp-filters-row,
 .mvp-job-title-row,
@@ -1850,6 +1867,7 @@ tr:hover td { background: rgba(0, 229, 255, .02); }
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
 .mvp-badge-likely_ineligible,
+.mvp-badge-not_eligible,
 .mvp-badge-behind {
   background: rgba(239, 68, 68, 0.16);
   color: #f87171;

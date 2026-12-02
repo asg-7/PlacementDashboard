@@ -60,7 +60,7 @@ export default function OpportunitiesView({ state, mutateState, addToast, downlo
           <div>
             <h2>Opportunities &amp; Hackathon Deadlines (Minimal Gate 1 List)</h2>
             <p className="mvp-muted-note">
-              Shows up to 10 verified upcoming events from `data/hackathons.seed.json` or manual checks. Old unverified listings are never shown as open.
+              Shows up to 10 verified upcoming events from verified official pages or manual checks. Old unverified listings are never shown as open.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -125,7 +125,7 @@ export default function OpportunitiesView({ state, mutateState, addToast, downlo
         <div className="card mvp-empty" data-testid="opportunities-empty-state">
           <h3>No verified upcoming hackathons yet</h3>
           <p className="mvp-muted-note">
-            `data/hackathons.seed.json` starts empty rather than pretending stale 2026 events are still open. Check official pages (e.g., SIH, CodeVita, HackWithInfy, Flipkart GRiD, Amazon HackOn) and add verified dates manually above.
+            Verified hackathon deadlines start empty rather than pretending stale 2026 events are still open. Check official pages (e.g., SIH, CodeVita, HackWithInfy, Flipkart GRiD, Amazon HackOn) and add verified dates manually above.
           </p>
         </div>
       ) : (

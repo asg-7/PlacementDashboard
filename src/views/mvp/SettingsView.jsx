@@ -16,7 +16,8 @@ export default function SettingsView({
   mutateState,
   addToast,
   onExportJson,
-  downloadTextFile
+  downloadTextFile,
+  onReevaluateJobs
 }) {
   const [newLocation, setNewLocation] = useState('');
   const [legacyKeys] = useState(() => detectLegacyKeys());
@@ -65,7 +66,7 @@ export default function SettingsView({
     reader.onload = (ev) => {
       try {
         const parsed = JSON.parse(String(ev.target?.result || ''));
-        if (parsed && parsed.schemaVersion === '2027.1' && Array.isArray(parsed.jobs)) {
+        if (parsed && String(parsed.schemaVersion || '').startsWith('2027.') && Array.isArray(parsed.jobs)) {
           setState(parsed);
           addToast('2027 JSON backup restored ✓', 'success');
         } else if (parsed && (parsed.keys?.['placementOS.v2'] || parsed.companies)) {
@@ -108,9 +109,9 @@ export default function SettingsView({
 
       {/* §1 USER & CAREER CONFIGURATION */}
       <div className="card">
-        <h2>User &amp; Career Configuration (§1)</h2>
+        <h2>User &amp; Career Configuration</h2>
         <p className="mvp-muted-note">
-          Unconfirmed fields remain blank or `unknown` until you confirm them (Gate 2 eligibility preconditions).
+          Unconfirmed fields remain blank or unknown until you confirm them for eligibility checks.
         </p>
 
         <div className="mvp-form-grid" style={{ marginTop: '12px' }}>
@@ -127,7 +128,7 @@ export default function SettingsView({
             />
           </label>
           <label className="mvp-field">
-            <span>Confirmed Graduation Date (Gate 2 precondition)</span>
+            <span>Confirmed Graduation Date</span>
             <input
               type="date"
               value={s.confirmedGraduationDate || ''}
@@ -343,6 +344,11 @@ export default function SettingsView({
           >
             {s.locationsConfirmed ? 'Locations Confirmed ✓' : 'Confirm Locations'}
           </button>
+          {onReevaluateJobs && (
+            <button type="button" className="btn btn-ghost btn-xs" onClick={onReevaluateJobs}>
+              Re-evaluate Jobs with Current Settings
+            </button>
+          )}
         </form>
       </div>
 

@@ -7,8 +7,13 @@ import OutreachView from './views/mvp/OutreachView';
 import PreparationView from './views/mvp/PreparationView';
 import OpportunitiesView from './views/mvp/OpportunitiesView';
 import SettingsView from './views/mvp/SettingsView';
+import jobsFeed from '../data/jobs.feed.json';
+import sourceHealth from '../data/source-health.json';
+import failedFetches from '../data/failed-fetches.json';
 import {
   loadState2027,
+  mergeFeedDatasetIntoState,
+  reevaluateAllGate2Jobs,
   saveState2027,
   shouldShowWelcomeBack
 } from './utils/storage';
@@ -28,8 +33,13 @@ export default function App() {
 
   // Evaluate welcome-back (>48h) against stored lastVisitedAt before updating timestamp
   const [initialBundle] = useState(() => {
-    const loaded = loadState2027();
+    let loaded = loadState2027();
     const welcomeBack = shouldShowWelcomeBack(loaded.meta?.lastVisitedAt);
+    const feedStamp = jobsFeed?.lastSuccessfulRefresh || '';
+    const loadedStamp = loaded.meta?.lastLoadedFeedAt || '';
+    if (feedStamp && (!loadedStamp || loadedStamp < feedStamp)) {
+      loaded = mergeFeedDatasetIntoState(loaded, jobsFeed);
+    }
     const updated = {
       ...loaded,
       meta: {
@@ -108,6 +118,19 @@ export default function App() {
     addToast('JSON backup exported ✓', 'success');
   };
 
+  const handleReloadFeed = () => {
+    setState((prev) => mergeFeedDatasetIntoState(prev, jobsFeed));
+    addToast(`Reloaded stored feed dataset (${jobsFeed.jobsCount || 0} jobs) ✓`, 'success');
+  };
+
+  const handleReevaluateJobs = () => {
+    setState((prev) => ({
+      ...prev,
+      jobs: reevaluateAllGate2Jobs(prev.jobs, prev.settings)
+    }));
+    addToast('Re-evaluated job eligibility with current Settings ✓', 'success');
+  };
+
   const renderView = () => {
     switch (view) {
       case 'today':
@@ -128,6 +151,10 @@ export default function App() {
             mutateState={mutateState}
             addToast={addToast}
             onNavigate={setView}
+            sourceHealth={sourceHealth}
+            failedFetches={failedFetches}
+            onReloadFeed={handleReloadFeed}
+            onReevaluateJobs={handleReevaluateJobs}
           />
         );
       case 'applications':
@@ -175,6 +202,7 @@ export default function App() {
             addToast={addToast}
             onExportJson={handleExportJson}
             downloadTextFile={downloadTextFile}
+            onReevaluateJobs={handleReevaluateJobs}
           />
         );
       default:

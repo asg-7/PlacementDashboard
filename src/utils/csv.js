@@ -1,4 +1,4 @@
-import { APPLICATION_STATUSES } from './quality';
+import { APPLICATION_STATUSES } from './quality.js';
 
 const STATUS_LOOKUP = new Map(
   APPLICATION_STATUSES.map((s) => [s.toLowerCase(), s])

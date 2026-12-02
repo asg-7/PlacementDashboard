@@ -2,7 +2,9 @@ import LZString from 'lz-string';
 import companiesSeed from '../../data/companies.seed.json';
 import hackathonsSeed from '../../data/hackathons.seed.json';
 import seedLinks from '../../data/seed-links.json';
-import { evaluateGate1Eligibility } from './eligibility';
+import jobsFeed from '../../data/jobs.feed.json';
+import { evaluateGate2Eligibility } from './eligibility.js';
+import { deduplicateJobs } from './feeds.js';
 
 export const STORAGE_KEY_2027 = 'placementOS.2027.v1';
 export const LEGACY_BACKUP_KEY = 'placementOS.legacy_backup.v1';
@@ -96,13 +98,14 @@ export const DEFAULT_CHECKPOINTS = [
 
 export function createInitialState(nowIso = new Date().toISOString()) {
   return {
-    schemaVersion: '2027.1',
+    schemaVersion: '2027.2',
     meta: {
       createdAt: nowIso,
       lastVisitedAt: nowIso,
       lastExportAt: null,
       exportBannerDismissedAt: null,
-      lastJobRefreshAt: null,
+      lastJobRefreshAt: jobsFeed.lastSuccessfulRefresh || null,
+      lastLoadedFeedAt: null,
       pauseApplicationsUntil: null
     },
     settings: {
@@ -289,8 +292,6 @@ export function migrateLegacyExportInto2027(legacySnapshot, currentState) {
   const keys = legacySnapshot?.keys || legacySnapshot || {};
   const v2 = keys['placementOS.v2'] || {};
   const next = JSON.parse(JSON.stringify(currentState));
-
-  const existingUrls = new Set(next.applications.map((a) => (a.jobUrl || '').toLowerCase()).filter(Boolean));
   const legacyCompanies = Array.isArray(v2.companies) ? v2.companies : [];
 
   for (const c of legacyCompanies) {
@@ -355,10 +356,17 @@ export function migrateLegacyExportInto2027(legacySnapshot, currentState) {
     });
   }
 
-  // Note: Never discard legacy DSA logs; store reference count if present
+  // Note: Never discard legacy DSA logs; deduplicate against existing dsaLogs by title+platform
+  const existingDsaKeys = new Set(
+    (next.preparation.dsaLogs || []).map(
+      (d) => `${String(d.title || '').toLowerCase()}::${String(d.platform || '').toLowerCase()}`
+    )
+  );
   const legacyDsa = Array.isArray(v2.dsaProblems) ? v2.dsaProblems : [];
   for (const d of legacyDsa) {
-    if (d.status === 'solved' && !existingUrls.has(d.link || '')) {
+    const key = `${String(d.problem || '').toLowerCase()}::${String(d.platform || '').toLowerCase()}`;
+    if (d.status === 'solved' && !existingDsaKeys.has(key)) {
+      existingDsaKeys.add(key);
       next.preparation.dsaLogs.push({
         id: `migrated-dsa-${d.id || Math.random().toString(36).slice(2, 9)}`,
         title: d.problem || 'Legacy Problem',
@@ -451,16 +459,60 @@ export function shouldShowExportReminder(meta, now = new Date()) {
   return now.getTime() - last.getTime() > 7 * 24 * 60 * 60 * 1000;
 }
 
-export function reevaluateAllGate1Jobs(jobs = []) {
+export function mergeFeedDatasetIntoState(state, feedData = jobsFeed) {
+  const rawFeedJobs = Array.isArray(feedData?.jobs) ? feedData.jobs : [];
+  const settings = state.settings || {};
+
+  const normalizedFeedJobs = rawFeedJobs.map((job) => {
+    const rawJd = job.jobDescription || readJobDescription(job);
+    const storedJd = prepareJobDescriptionForStorage(rawJd, false);
+    const ev = evaluateGate2Eligibility(rawJd, settings);
+    const copy = { ...job };
+    delete copy.jobDescription;
+    return {
+      ...copy,
+      jobDescriptionCompressed: storedJd.compressed,
+      jdTruncated: storedJd.truncated,
+      eligibilityResult: ev.result,
+      eligibilityExplanation: ev.explanation,
+      matchedJdText: ev.matchedText,
+      eligibilityRuleApplied: ev.ruleApplied,
+      conflictingText: ev.conflictingText,
+      missingUserInfo: ev.missingUserInfo,
+      humanConfirmations: ev.humanConfirmations,
+      joiningAfterGraduation: ev.joiningAfterGraduation
+    };
+  });
+
+  const existingJobs = state.jobs || [];
+  const merged = deduplicateJobs([...existingJobs, ...normalizedFeedJobs]);
+  return {
+    ...state,
+    meta: {
+      ...state.meta,
+      lastJobRefreshAt: feedData?.lastSuccessfulRefresh || state.meta?.lastJobRefreshAt || null,
+      lastLoadedFeedAt: new Date().toISOString()
+    },
+    jobs: merged
+  };
+}
+
+export function reevaluateAllGate2Jobs(jobs = [], settings = {}) {
   return jobs.map((job) => {
     const jd = readJobDescription(job);
-    const ev = evaluateGate1Eligibility(jd);
+    const ev = evaluateGate2Eligibility(jd, settings);
     return {
       ...job,
       eligibilityResult: ev.result,
       eligibilityExplanation: ev.explanation,
       matchedJdText: ev.matchedText,
-      eligibilityRuleApplied: ev.ruleApplied
+      eligibilityRuleApplied: ev.ruleApplied,
+      conflictingText: ev.conflictingText,
+      missingUserInfo: ev.missingUserInfo,
+      humanConfirmations: ev.humanConfirmations,
+      joiningAfterGraduation: ev.joiningAfterGraduation
     };
   });
 }
+
+export const reevaluateAllGate1Jobs = reevaluateAllGate2Jobs;

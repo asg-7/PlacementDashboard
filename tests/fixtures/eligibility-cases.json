@@ -1,0 +1,205 @@
+[
+  {
+    "id": "fx-01",
+    "name": "Explicit 2027 batch",
+    "jd": "Hiring Graduate Software Engineer for the 2027 batch across Bengaluru and Hyderabad.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "2027 batch"
+  },
+  {
+    "id": "fx-02",
+    "name": "2027 graduates",
+    "jd": "Open to 2027 graduates interested in Data Analytics and SQL.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "2027 graduates"
+  },
+  {
+    "id": "fx-03",
+    "name": "Final-year students",
+    "jd": "Final-year students graduating soon may apply for our Data Engineering track.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "Final-year students"
+  },
+  {
+    "id": "fx-04",
+    "name": "Freshers",
+    "jd": "We welcome Freshers with strong Python and machine learning fundamentals.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "Freshers"
+  },
+  {
+    "id": "fx-05",
+    "name": "Any graduate without batch year",
+    "jd": "Any graduate with strong communication and SQL skills may apply.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "Any graduate"
+  },
+  {
+    "id": "fx-06",
+    "name": "0-2 years without batch information",
+    "jd": "Looking for a Data Analyst with 0-2 years of experience in SQL and dashboards.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "0-2 years"
+  },
+  {
+    "id": "fx-07",
+    "name": "One year of experience",
+    "jd": "Requires minimum 1 year of experience in backend Python APIs.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_ineligible",
+    "expectedMatch": "minimum 1 year of experience"
+  },
+  {
+    "id": "fx-08",
+    "name": "Two years of experience",
+    "jd": "Candidates must have 2+ years of experience in cloud data pipelines.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_ineligible",
+    "expectedMatch": "2+ years of experience"
+  },
+  {
+    "id": "fx-09",
+    "name": "Three or more years",
+    "jd": "3+ years required in distributed ML systems.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_ineligible",
+    "expectedMatch": "3+ years required"
+  },
+  {
+    "id": "fx-10",
+    "name": "2024-2026 graduates",
+    "jd": "Only candidates who Graduated 2024–2026 are eligible for this drive.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "not_eligible",
+    "expectedMatch": "Graduated 2024–2026"
+  },
+  {
+    "id": "fx-11",
+    "name": "2026 batch only",
+    "jd": "Campus/off-campus hiring for 2026 batch only.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "not_eligible",
+    "expectedMatch": "2026 batch only"
+  },
+  {
+    "id": "fx-12",
+    "name": "No graduation year stated",
+    "jd": "Build Python ETL jobs and maintain PostgreSQL schemas.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": ""
+  },
+  {
+    "id": "fx-13",
+    "name": "2027 batch plus strict CSE-only degree restriction",
+    "jd": "Open to 2027 batch, B.Tech Computer Science only.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_ineligible",
+    "expectedMatch": "B.Tech Computer Science only"
+  },
+  {
+    "id": "fx-14",
+    "name": "CGPA cutoff satisfied",
+    "jd": "2027 batch engineers with minimum 6.5 CGPA may apply.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.2", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "2027 batch"
+  },
+  {
+    "id": "fx-15",
+    "name": "CGPA cutoff with CGPA unknown",
+    "jd": "2027 batch engineers with minimum 7.0 CGPA may apply.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "minimum 7.0 CGPA"
+  },
+  {
+    "id": "fx-16",
+    "name": "Current students only",
+    "jd": "Current students only may apply for this pre-placement track.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "Current students only"
+  },
+  {
+    "id": "fx-17",
+    "name": "Immediate joining conflict",
+    "jd": "2027 graduates welcome; immediate joining required.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "immediate joining required",
+    "expectedJoining": "false"
+  },
+  {
+    "id": "fx-18",
+    "name": "Joining after graduation",
+    "jd": "2027 batch role with joining after graduation in July 2027.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "2027 batch",
+    "expectedJoining": "true"
+  },
+  {
+    "id": "fx-19",
+    "name": "Joining before graduation conflict",
+    "jd": "2027 batch eligible; joining in January 2027.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "joining in January 2027",
+    "expectedJoining": "false"
+  },
+  {
+    "id": "fx-20",
+    "name": "Conflicting eligibility statements",
+    "jd": "Graduates welcome to explore. Not open to 2027 graduates for this cycle.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "not_eligible",
+    "expectedMatch": "Not open to 2027 graduates"
+  },
+  {
+    "id": "fx-21",
+    "name": "Not open to 2027",
+    "jd": "Not open to 2027 candidates for this full-time cohort.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "not_eligible",
+    "expectedMatch": "Not open to 2027"
+  },
+  {
+    "id": "fx-22",
+    "name": "2025 or 2026 batch",
+    "jd": "Hiring exclusively from the 2025 or 2026 batch.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "not_eligible",
+    "expectedMatch": "2025 or 2026 batch"
+  },
+  {
+    "id": "fx-23",
+    "name": "2026 or 2027 batch",
+    "jd": "Applications invited from 2026 or 2027 batch engineering students.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "2026 or 2027 batch"
+  },
+  {
+    "id": "fx-24",
+    "name": "Recent graduates (2025-2027)",
+    "jd": "Open to Recent graduates (2025–2027) in engineering or data fields.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "false", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "likely_eligible",
+    "expectedMatch": "Recent graduates (2025–2027)"
+  },
+  {
+    "id": "fx-25",
+    "name": "No backlogs with backlog status unknown",
+    "jd": "2027 batch candidates with no backlogs are invited to apply.",
+    "settings": { "graduationYear": 2027, "currentCgpa": "7.5", "hasActiveBacklogs": "unknown", "confirmedGraduationDate": "2027-06-15", "degreeTitle": "B.Tech Electronics and Computer Science" },
+    "expectedResult": "unclear",
+    "expectedMatch": "no backlogs"
+  }
+]

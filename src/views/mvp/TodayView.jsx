@@ -219,7 +219,7 @@ export default function TodayView({
               <strong>
                 {state.meta?.lastJobRefreshAt
                   ? state.meta.lastJobRefreshAt.slice(0, 10)
-                  : 'Manual capture only (Automated feeds in Gate 2)'}
+                  : 'Never (use GitHub Actions or Reload Dataset in Jobs)'}
               </strong>
             </p>
           </div>
@@ -237,7 +237,7 @@ export default function TodayView({
         </div>
         {feedStale && (
           <div className="mvp-muted-note">
-            Job feed notice: No automated refresh in the last 24h (automated ATS feeds arrive in Gate 2; add and verify jobs manually in Jobs).
+            Job feed notice: Automated ATS feed refresh is older than 24h. Open Jobs → Refresh (Actions) or Reload Dataset.
           </div>
         )}
       </div>
@@ -350,7 +350,9 @@ export default function TodayView({
           <h3>Next 3 Application / Outreach Actions</h3>
           {nextActions.length === 0 ? (
             <div className="mvp-empty">
-              No queued actions yet. Capture a job in <strong>Jobs</strong> or add a contact in <strong>Outreach</strong>.
+              No queued actions yet. Capture a job in{' '}
+              <button className="mvp-link-btn" onClick={() => onNavigate('jobs')}>Jobs</button> or add a contact in{' '}
+              <button className="mvp-link-btn" onClick={() => onNavigate('outreach')}>Outreach</button>.
             </div>
           ) : (
             <ul className="mvp-action-list">
@@ -403,7 +405,7 @@ export default function TodayView({
         <div className="card-header-row">
           <div>
             <h3>Milestone Checkpoints</h3>
-            <p className="mvp-muted-note">Status (`ahead`, `on_track`, `behind`) appears only when you set a measurable target.</p>
+            <p className="mvp-muted-note">Status (ahead, on_track, behind) appears only when you set a measurable target.</p>
           </div>
         </div>
         <div className="mvp-checkpoints-grid">

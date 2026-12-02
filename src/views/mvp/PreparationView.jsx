@@ -327,9 +327,9 @@ export default function PreparationView({ state, mutateState, addToast }) {
         </div>
 
         <div className="card">
-          <h3>Curriculum Seed Links (`data/seed-links.json`)</h3>
+          <h3>Curriculum Seed Links</h3>
           <p className="mvp-muted-note">
-            `docs/gameplan.md` is pending user approval for Gate 3. Only links extracted from the existing app are shown; unverified items remain `link_pending`.
+            Approved curriculum planner arrives in Gate 3. Only links extracted from the existing app are shown; unverified items remain pending.
           </p>
           <ul className="mvp-task-list" style={{ marginTop: '10px' }}>
             {(state.curriculumLinks || []).map((res) => (
@@ -338,7 +338,7 @@ export default function PreparationView({ state, mutateState, addToast }) {
                 {res.url ? (
                   <a href={res.url} target="_blank" rel="noreferrer">{res.url}</a>
                 ) : (
-                  <span className="mvp-badge mvp-badge-neutral">link_pending</span>
+                  <span className="mvp-badge mvp-badge-neutral">link pending</span>
                 )}
               </li>
             ))}

@@ -32,7 +32,10 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     await expect(page.locator('mark.mvp-jd-match')).toHaveText('2027 graduates');
 
     // 2. Add an application from the job
-    await page.getByRole('button', { name: 'Save to Applications' }).click();
+    await page
+      .locator('.mvp-job-card', { hasText: 'Synthetic Analytics Corp' })
+      .getByRole('button', { name: 'Save to Applications' })
+      .click();
     await page.getByTestId('nav-applications').click();
     await expect(page.locator('.mvp-app-row').getByText('Synthetic Analytics Corp', { exact: true })).toBeVisible();
     await expect(page.locator('.mvp-app-row').getByText('Junior Data Analyst')).toBeVisible();
@@ -122,5 +125,14 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     await page.goto('/');
     await expect(page.getByTestId('welcome-back-banner')).toBeVisible();
     await expect(page.getByText('Welcome back!')).toBeVisible();
+  });
+
+  test('9. Source Health panel renders verified Gate 2 ATS feeds', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('nav-jobs').click();
+    await page.getByRole('button', { name: /Source Health/i }).click();
+    await expect(page.getByTestId('source-health-panel')).toBeVisible();
+    await expect(page.getByTestId('source-health-panel').getByText('Razorpay')).toBeVisible();
+    await expect(page.getByTestId('source-health-panel').getByText('Meesho')).toBeVisible();
   });
 });

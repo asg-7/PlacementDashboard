@@ -1,0 +1,77 @@
+{
+  "updatedAt": "2026-12-02T21:10:12.524Z",
+  "sources": [
+    {
+      "sourceName": "Freshworks",
+      "atsType": "smartrecruiters",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 50,
+      "jobsAfterFilters": 2,
+      "consecutiveLowYield": 1,
+      "status": "healthy"
+    },
+    {
+      "sourceName": "Razorpay",
+      "atsType": "greenhouse",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 23,
+      "jobsAfterFilters": 18,
+      "consecutiveLowYield": 0,
+      "status": "healthy"
+    },
+    {
+      "sourceName": "Groww",
+      "atsType": "greenhouse",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 9,
+      "jobsAfterFilters": 3,
+      "consecutiveLowYield": 1,
+      "status": "healthy"
+    },
+    {
+      "sourceName": "CRED",
+      "atsType": "lever",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 12,
+      "jobsAfterFilters": 2,
+      "consecutiveLowYield": 1,
+      "status": "healthy"
+    },
+    {
+      "sourceName": "Meesho",
+      "atsType": "lever",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 64,
+      "jobsAfterFilters": 35,
+      "consecutiveLowYield": 0,
+      "status": "healthy"
+    },
+    {
+      "sourceName": "Zeta",
+      "atsType": "lever",
+      "lastAttempt": "2026-12-02T21:10:12.524Z",
+      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 37,
+      "jobsAfterFilters": 28,
+      "consecutiveLowYield": 0,
+      "status": "healthy"
+    }
+  ]
+}

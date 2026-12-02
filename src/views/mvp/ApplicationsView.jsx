@@ -130,6 +130,13 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
       return;
     }
 
+    const status = form.status.value;
+    const rawDateApplied = form.dateApplied.value;
+    const dateApplied =
+      !rawDateApplied && ['Applied', 'OA Scheduled', 'OA Completed', 'Technical Interview', 'Managerial Interview', 'HR', 'Offer'].includes(status)
+        ? todayIso
+        : rawDateApplied;
+
     const nextObj = {
       company,
       role,
@@ -140,9 +147,9 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
       salaryRange: form.salaryRange.value.trim(),
       eligibilityResult: form.eligibilityResult.value,
       verificationLevel: form.verificationLevel.value,
-      status: form.status.value,
+      status,
       dateSaved: form.dateSaved.value || todayIso,
-      dateApplied: form.dateApplied.value,
+      dateApplied,
       deadline: form.deadline.value,
       resumeVersion: form.resumeVersion.value.trim(),
       referralContact: form.referralContact.value.trim(),
@@ -308,7 +315,7 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
             <h2>Applications Tracker</h2>
             <p className="mvp-muted-note">
               Total: <strong>{visibleApps.length}</strong> · Submitted (Applied+): <strong>{submittedCount}</strong> ·{' '}
-              Quality Applications (§17): <strong data-testid="quality-app-count">{qualityCount}</strong> ·{' '}
+              Quality Applications: <strong data-testid="quality-app-count">{qualityCount}</strong> ·{' '}
               Follow-ups due: <strong>{followUpsDue.length}</strong>
             </p>
           </div>
