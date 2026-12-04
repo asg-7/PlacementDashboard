@@ -1,75 +1,75 @@
 {
-  "updatedAt": "2026-12-03T22:34:51.820Z",
+  "updatedAt": "2026-12-04T11:51:39.474Z",
   "sources": [
     {
       "sourceName": "Freshworks",
       "atsType": "smartrecruiters",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-03T22:34:51.820Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 50,
       "jobsAfterFilters": 2,
-      "consecutiveLowYield": 2,
-      "status": "healthy"
+      "consecutiveLowYield": 3,
+      "status": "low_yield"
     },
     {
       "sourceName": "Razorpay",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-03T22:34:51.820Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 21,
-      "jobsAfterFilters": 15,
+      "jobsReturned": 15,
+      "jobsAfterFilters": 11,
       "consecutiveLowYield": 0,
       "status": "healthy"
     },
     {
       "sourceName": "Groww",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-03T22:34:51.820Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 9,
       "jobsAfterFilters": 2,
-      "consecutiveLowYield": 2,
-      "status": "healthy"
+      "consecutiveLowYield": 3,
+      "status": "low_yield"
     },
     {
       "sourceName": "CRED",
       "atsType": "lever",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-03T22:34:51.820Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 12,
+      "jobsReturned": 11,
       "jobsAfterFilters": 2,
-      "consecutiveLowYield": 2,
-      "status": "healthy"
+      "consecutiveLowYield": 3,
+      "status": "low_yield"
     },
     {
       "sourceName": "Meesho",
       "atsType": "lever",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-02T21:10:12.524Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 1,
-      "lastError": "This operation was aborted",
-      "jobsReturned": 64,
-      "jobsAfterFilters": 35,
+      "lastError": null,
+      "jobsReturned": 60,
+      "jobsAfterFilters": 33,
       "consecutiveLowYield": 0,
-      "status": "error"
+      "status": "healthy"
     },
     {
       "sourceName": "Zeta",
       "atsType": "lever",
-      "lastAttempt": "2026-12-03T22:34:51.820Z",
-      "lastSuccessfulFetch": "2026-12-03T22:34:51.820Z",
+      "lastAttempt": "2026-12-04T11:51:39.474Z",
+      "lastSuccessfulFetch": "2026-12-04T11:51:39.474Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 36,
-      "jobsAfterFilters": 28,
+      "jobsReturned": 37,
+      "jobsAfterFilters": 29,
       "consecutiveLowYield": 0,
       "status": "healthy"
     }
