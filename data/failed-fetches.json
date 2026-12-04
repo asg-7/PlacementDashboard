@@ -1,3 +1,13 @@
 {
-  "failures": []
+  "failures": [
+    {
+      "timestamp": "2026-12-03T22:34:51.820Z",
+      "sourceName": "Meesho",
+      "atsType": "lever",
+      "url": "https://api.lever.co/v0/postings/meesho?mode=json",
+      "error": "This operation was aborted",
+      "environment": "github_actions",
+      "retainedPreviousCount": 35
+    }
+  ]
 }
