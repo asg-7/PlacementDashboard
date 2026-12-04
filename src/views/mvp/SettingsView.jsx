@@ -1,4 +1,9 @@
 import { useState } from 'react';
+import { ConfirmDialog, StateBanner } from '../../components/shared/StatePatterns';
+import {
+  commitBackupRestore,
+  previewRestoreBackup
+} from '../../services/dataAccess';
 import {
   DEFAULT_LOCATIONS,
   ROLE_LANES,
@@ -21,6 +26,11 @@ export default function SettingsView({
 }) {
   const [newLocation, setNewLocation] = useState('');
   const [legacyKeys] = useState(() => detectLegacyKeys());
+  const [restorePreview, setRestorePreview] = useState(null);
+  const [restoreError, setRestoreError] = useState('');
+  const [importReport, setImportReport] = useState(null);
+  const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
+  const [confirmPruneOpen, setConfirmPruneOpen] = useState(false);
   const storageStats = estimateLocalStorageUsage();
   const s = state.settings || {};
 
@@ -62,36 +72,70 @@ export default function SettingsView({
   const handleImportJson = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setRestoreError('');
+    setImportReport(null);
     const reader = new FileReader();
     reader.onload = (ev) => {
-      try {
-        const parsed = JSON.parse(String(ev.target?.result || ''));
-        if (parsed && String(parsed.schemaVersion || '').startsWith('2027.') && Array.isArray(parsed.jobs)) {
-          setState(parsed);
-          addToast('2027 JSON backup restored ✓', 'success');
-        } else if (parsed && (parsed.keys?.['placementOS.v2'] || parsed.companies)) {
-          const snapshot = parsed.keys ? parsed : { keys: { 'placementOS.v2': parsed } };
-          const migrated = migrateLegacyExportInto2027(snapshot, state);
-          setState(migrated);
-          addToast('Legacy JSON export safely imported into 2027 state ✓', 'success');
-        } else {
-          addToast('Unrecognized JSON backup format', 'warning');
-        }
-      } catch {
-        addToast('Invalid JSON file', 'warning');
+      const rawText = String(ev.target?.result || '');
+      const preview = previewRestoreBackup(rawText, state);
+      if (!preview.ok) {
+        setRestorePreview(null);
+        setRestoreError(preview.error || 'Unrecognized or invalid JSON backup.');
+        addToast(preview.error || 'Backup validation failed', 'warning');
+        return;
       }
+      if (preview.kind === 'legacy_v2') {
+        setRestorePreview(preview);
+        return;
+      }
+      setRestorePreview(preview);
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  const handleExportAndPrune = () => {
-    if (!window.confirm('Export JSON backup now and prune orphaned unsaved job descriptions older than 30 days? Applied jobs and notes are never pruned.')) {
+  const handleApplyCanonicalRestore = (overwriteUserFields) => {
+    if (!restorePreview || restorePreview.kind !== 'canonical') return;
+    const res = commitBackupRestore(restorePreview, state, { overwriteUserFields });
+    if (!res.ok) {
+      setRestoreError(res.error || 'Restore failed.');
+      addToast(res.error || 'Restore failed', 'error');
       return;
     }
+    setState(res.nextState);
+    setImportReport(res.report);
+    setRestorePreview(null);
+    setConfirmOverwriteOpen(false);
+    addToast(
+      `Restored backup: +${res.report.added} added, ${res.report.updated} updated ✓`,
+      'success'
+    );
+  };
+
+  const handleApplyLegacyRestore = () => {
+    if (!restorePreview || restorePreview.kind !== 'legacy_v2') return;
+    const migrated = migrateLegacyExportInto2027(restorePreview.payload, state);
+    setState(migrated);
+    setRestorePreview(null);
+    setImportReport({
+      ok: true,
+      appliedAt: new Date().toISOString(),
+      migratedFrom: 'legacy_v2',
+      added: migrated.applications.length - (state.applications?.length || 0),
+      updated: 0,
+      preservedConflicts: 0,
+      overwrittenConflicts: 0,
+      skippedInvalid: 0,
+      unchanged: 0
+    });
+    addToast('Legacy JSON export safely imported into 2027 state ✓', 'success');
+  };
+
+  const handleConfirmPrune = () => {
     onExportJson();
     const { state: prunedState, prunedCount } = pruneOrphanedUnsavedDescriptions(state);
     setState(prunedState);
+    setConfirmPruneOpen(false);
     addToast(`Backup exported and pruned ${prunedCount} stale unsaved JD(s) ✓`, 'success');
   };
 
@@ -291,6 +335,33 @@ export default function SettingsView({
           ))}
         </div>
 
+        <h4 style={{ marginTop: '14px' }}>Verified Candidate Skills (used for Top 10 Skill Overlap Scoring)</h4>
+        <p className="mvp-muted-note">
+          Only skills you explicitly confirm here are matched against job requirements. Unconfirmed skills receive 0 overlap bonus.
+        </p>
+        <div className="mvp-pill-row" style={{ marginTop: '6px' }}>
+          {['Python', 'SQL', 'C', 'Machine Learning', 'Data Analytics', 'Pandas', 'FastAPI', 'Docker', 'Git'].map((skill) => {
+            const checked = (s.verifiedSkills || []).includes(skill);
+            return (
+              <label key={skill} className="mvp-check-row">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    mutateState((d) => {
+                      const cur = d.settings.verifiedSkills || [];
+                      d.settings.verifiedSkills = checked
+                        ? cur.filter((x) => x !== skill)
+                        : [...cur, skill];
+                    })
+                  }
+                />
+                <span>{skill}</span>
+              </label>
+            );
+          })}
+        </div>
+
         <h4 style={{ marginTop: '14px' }}>Preferred Job Lanes</h4>
         <div className="mvp-pill-row" style={{ marginTop: '6px' }}>
           {ROLE_LANES.map((lane) => (
@@ -356,8 +427,10 @@ export default function SettingsView({
       <div className="card">
         <h3>Backup, Storage Usage &amp; Safe Legacy Migration</h3>
         <div className="mvp-muted-note" style={{ marginBottom: '10px' }}>
-          Last JSON export: <strong>{state.meta?.lastExportAt || 'Never'}</strong> · Estimated LocalStorage used:{' '}
-          <strong>{(storageStats.totalBytes / 1024).toFixed(1)} KB</strong> (~{storageStats.pct}% of typical ~5 MB browser estimate; exact browser quota is not reliably exposed).
+          Schema: <strong>{state.schemaVersion || '2027.3'}</strong> · Last JSON export:{' '}
+          <strong>{state.meta?.lastExportAt ? state.meta.lastExportAt.slice(0, 16).replace('T', ' ') : 'Never'}</strong> ·{' '}
+          Changes since export: <strong>{state.meta?.mutationsSinceLastExport || 0}</strong> (reminder triggers at &gt;48h or 10+ changes) ·{' '}
+          Estimated LocalStorage used: <strong>{(storageStats.totalBytes / 1024).toFixed(1)} KB</strong> (~{storageStats.pct}% of typical ~5 MB browser estimate).
         </div>
         {storageStats.highUsage && (
           <div className="mvp-banner mvp-banner-warn" style={{ marginBottom: '10px' }}>
@@ -370,12 +443,128 @@ export default function SettingsView({
           </button>
           <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
             Import JSON Backup / Exported Legacy
-            <input type="file" accept=".json" onChange={handleImportJson} style={{ display: 'none' }} />
+            <input type="file" accept=".json" onChange={handleImportJson} style={{ display: 'none' }} data-testid="restore-json-input" />
           </label>
-          <button className="btn btn-ghost btn-sm" onClick={handleExportAndPrune}>
+          <button className="btn btn-ghost btn-sm" onClick={() => setConfirmPruneOpen(true)}>
             Export &amp; Prune Old Unsaved JDs (&gt;30d)
           </button>
         </div>
+
+        {restoreError && (
+          <div style={{ marginTop: '12px' }}>
+            <StateBanner
+              tone="error"
+              title="Restore Rejected"
+              message={restoreError}
+              onDismiss={() => setRestoreError('')}
+              testId="restore-error-banner"
+            />
+          </div>
+        )}
+
+        {restorePreview && (
+          <div className="mvp-elig-box" style={{ marginTop: '12px' }} data-testid="restore-preview-panel">
+            <div className="card-header-row" style={{ marginBottom: '8px' }}>
+              <strong>
+                Restore Preview ({restorePreview.kind === 'legacy_v2' ? 'Legacy v2 Export' : `Canonical Schema ${state.schemaVersion}`})
+              </strong>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRestorePreview(null)}>
+                Cancel Preview
+              </button>
+            </div>
+            {restorePreview.kind === 'legacy_v2' ? (
+              <div>
+                <p className="mvp-muted-note" style={{ marginBottom: '8px' }}>
+                  Legacy `placementOS.v2` backup detected. Existing 2027 records and DSA logs will be preserved and non-duplicate items appended.
+                </p>
+                <button type="button" className="btn btn-primary btn-xs" onClick={handleApplyLegacyRestore}>
+                  Import Legacy Snapshot Safely
+                </button>
+              </div>
+            ) : (
+              <div>
+                <div className="mvp-muted-note" style={{ marginBottom: '8px' }}>
+                  Additions: <strong>{restorePreview.summary.additions}</strong> · Updates:{' '}
+                  <strong>{restorePreview.summary.updates}</strong> · Conflicts:{' '}
+                  <strong>{restorePreview.summary.conflicts}</strong> · Invalid/Skipped:{' '}
+                  <strong>{restorePreview.summary.invalid}</strong> · Unchanged:{' '}
+                  <strong>{restorePreview.summary.unchanged}</strong>
+                </div>
+                {restorePreview.conflicts.length > 0 && (
+                  <ul className="mvp-task-list" style={{ marginBottom: '10px' }}>
+                    {restorePreview.conflicts.slice(0, 8).map((c) => (
+                      <li key={`${c.collection}-${c.id}`} style={{ fontSize: '12px' }}>
+                        <strong>[{c.entityType}] {c.label}</strong>: {c.reasons.join('; ')}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {restorePreview.invalidRecords.length > 0 && (
+                  <ul className="mvp-task-list" style={{ marginBottom: '10px' }}>
+                    {restorePreview.invalidRecords.slice(0, 5).map((inv, idx) => (
+                      <li key={idx} style={{ fontSize: '12px', color: '#f87171' }}>
+                        <strong>Invalid [{inv.entityType}] {inv.label}:</strong> {inv.errors.join('; ')}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    onClick={() => handleApplyCanonicalRestore(false)}
+                    data-testid="restore-safe-merge-btn"
+                  >
+                    Restore Safely (Preserve Stronger User States)
+                  </button>
+                  {restorePreview.conflicts.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-xs"
+                      onClick={() => setConfirmOverwriteOpen(true)}
+                      data-testid="restore-overwrite-btn"
+                    >
+                      Overwrite Conflicting User Fields ({restorePreview.conflicts.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {importReport && (
+          <div style={{ marginTop: '12px' }}>
+            <StateBanner
+              tone="success"
+              title="Import Report"
+              message={`Added ${importReport.added}, updated ${importReport.updated}, preserved ${importReport.preservedConflicts} conflict(s), overwritten ${importReport.overwrittenConflicts} conflict(s), skipped ${importReport.skippedInvalid} invalid record(s).`}
+              onDismiss={() => setImportReport(null)}
+              testId="restore-import-report"
+            />
+          </div>
+        )}
+
+        <ConfirmDialog
+          open={confirmOverwriteOpen}
+          testId="confirm-overwrite-restore-dialog"
+          title="Overwrite conflicting user-owned fields?"
+          description={`This will overwrite ${restorePreview?.conflicts?.length || 0} record(s) where your local application status, notes, DSA progress, or playlist completion differs from the backup file.`}
+          confirmLabel="Overwrite Conflicts"
+          tone="danger"
+          onConfirm={() => handleApplyCanonicalRestore(true)}
+          onCancel={() => setConfirmOverwriteOpen(false)}
+        />
+
+        <ConfirmDialog
+          open={confirmPruneOpen}
+          testId="confirm-prune-dialog"
+          title="Export backup and prune stale unsaved JDs?"
+          description="This exports a full JSON backup first, then prunes orphaned unsaved job descriptions older than 30 days. Applied jobs, saved jobs, and notes are never pruned."
+          confirmLabel="Export & Prune"
+          onConfirm={handleConfirmPrune}
+          onCancel={() => setConfirmPruneOpen(false)}
+        />
 
         <div className="mvp-elig-box" style={{ marginTop: '14px' }}>
           <strong>Legacy LocalStorage Keys Detected ({legacyKeys.length}):</strong>{' '}

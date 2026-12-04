@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import {
   ACTIVE_PROCESS_STATUSES,
   APPLICATION_STATUSES,
+  OUTCOME_TERMINAL_STATUSES,
+  PPO_EVIDENCE_OPTIONS,
+  SUBMITTED_STATUSES,
   evaluateQualityApplication,
   isSubmittedApplication
 } from '../../utils/quality';
@@ -13,6 +16,18 @@ import {
   parseCsvMatrix,
   serializeApplicationsToCsv
 } from '../../utils/csv';
+import {
+  APPLICATION_PIPELINE_STAGES,
+  confirmExternalSubmissionInDraft,
+  createReapplicationInDraft,
+  findActiveApplicationForJob,
+  findMatchingApplications,
+  transitionApplicationStatusInDraft,
+  upsertAssessmentInDraft,
+  upsertInterviewInDraft,
+  upsertOfferInDraft
+} from '../../domain/applicationPipeline';
+import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
 
 export default function ApplicationsView({ state, mutateState, addToast, onExportJson, downloadTextFile }) {
   const [search, setSearch] = useState('');
@@ -24,8 +39,14 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
   const [csvMapping, setCsvMapping] = useState({});
   const [pauseDaysInput, setPauseDaysInput] = useState('7');
   const [editingOfferId, setEditingOfferId] = useState(null);
+  const [expandedDetailsId, setExpandedDetailsId] = useState(null);
+  const [detailTabByApp, setDetailTabByApp] = useState({});
+  const [pendingApplyTarget, setPendingApplyTarget] = useState(null);
+  const [reapplyConflict, setReapplyConflict] = useState(null);
 
   const applications = useMemo(() => state.applications || [], [state.applications]);
+  const assessments = useMemo(() => state.assessments || [], [state.assessments]);
+  const interviews = useMemo(() => state.interviews || [], [state.interviews]);
   const visibleApps = useMemo(
     () => applications.filter((a) => (showArchived ? true : !a.archived)),
     [applications, showArchived]
@@ -34,12 +55,25 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
 
   const submittedCount = visibleApps.filter(isSubmittedApplication).length;
   const qualityCount = visibleApps.filter((a) => evaluateQualityApplication(a).isQuality).length;
-  const offers = visibleApps.filter((a) => a.status === 'Offer');
+  const offers = visibleApps.filter((a) => a.status === 'Offer' || a.status === 'Accepted');
   const otherActiveProcesses = visibleApps.filter((a) => ACTIVE_PROCESS_STATUSES.has(a.status));
 
   const followUpsDue = visibleApps.filter(
-    (a) => a.followUpDate && a.followUpDate <= todayIso && !['Offer', 'Rejected', 'Withdrawn', 'Expired'].includes(a.status)
+    (a) => a.followUpDate && a.followUpDate <= todayIso && !OUTCOME_TERMINAL_STATUSES.has(a.status) && a.status !== 'Offer'
   );
+
+  const stageCounts = useMemo(() => {
+    const counts = {};
+    for (const s of APPLICATION_PIPELINE_STAGES) counts[s.id] = 0;
+    for (const app of visibleApps) {
+      if (counts[app.status] !== undefined) counts[app.status] += 1;
+      else if (app.status === 'OA Scheduled' || app.status === 'OA Completed') counts.Assessment += 1;
+      else if (app.status === 'Technical Interview' || app.status === 'Managerial Interview') {
+        counts['Technical interview'] += 1;
+      } else if (app.status === 'HR') counts['HR / final round'] += 1;
+    }
+    return counts;
+  }, [visibleApps]);
 
   const filteredApps = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -133,7 +167,7 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
     const status = form.status.value;
     const rawDateApplied = form.dateApplied.value;
     const dateApplied =
-      !rawDateApplied && ['Applied', 'OA Scheduled', 'OA Completed', 'Technical Interview', 'Managerial Interview', 'HR', 'Offer'].includes(status)
+      !rawDateApplied && SUBMITTED_STATUSES.has(status)
         ? todayIso
         : rawDateApplied;
 
@@ -143,6 +177,7 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
       jobUrl: form.jobUrl.value.trim(),
       location: form.location.value.trim(),
       employmentType: form.employmentType.value,
+      internshipPpoStatus: form.internshipPpoStatus?.value || 'Unverified',
       salaryStatus: form.salaryStatus.value,
       salaryRange: form.salaryRange.value.trim(),
       eligibilityResult: form.eligibilityResult.value,
@@ -150,6 +185,7 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
       status,
       dateSaved: form.dateSaved.value || todayIso,
       dateApplied,
+      confirmationStatus: dateApplied ? 'user_confirmed' : editingApp.confirmationStatus || 'unconfirmed',
       deadline: form.deadline.value,
       resumeVersion: form.resumeVersion.value.trim(),
       referralContact: form.referralContact.value.trim(),
@@ -163,23 +199,69 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
       referralRequested: form.referralRequested.checked
     };
 
-    if (!editingApp.id && isDuplicateApplication(nextObj, applications)) {
-      addToast('Warning: Potential duplicate URL or Company+Role detected', 'warning');
+    if (!editingApp.id) {
+      const activeMatch = findActiveApplicationForJob(applications, nextObj);
+      if (activeMatch) {
+        setReapplyConflict({
+          existing: activeMatch,
+          draftPayload: nextObj
+        });
+        addToast(
+          `Active application already exists for ${activeMatch.company} — ${activeMatch.role} (${activeMatch.status}). One active record per requisition is enforced.`,
+          'warning'
+        );
+        return;
+      }
+      const priorMatches = findMatchingApplications(applications, nextObj);
+      if (priorMatches.length > 0 || isDuplicateApplication(nextObj, applications)) {
+        addToast(
+          'Prior closed/archived attempt found for this role. Preserving prior attempt and recording new entry.',
+          'warning'
+        );
+      }
     }
 
+    const nowIso = new Date().toISOString();
     mutateState((draft) => {
       if (editingApp.id) {
         const target = draft.applications.find((x) => x.id === editingApp.id);
-        if (target) Object.assign(target, nextObj);
+        if (target) {
+          const prevStatus = target.status;
+          Object.assign(target, nextObj);
+          if (prevStatus !== status) {
+            transitionApplicationStatusInDraft(draft, target.id, status, {
+              nowIso,
+              dateApplied,
+              note: 'Updated via Edit Application'
+            });
+          }
+        }
       } else {
+        const priorMatches = findMatchingApplications(draft.applications, nextObj);
+        const latestPrior = priorMatches.length > 0 ? priorMatches[priorMatches.length - 1] : null;
         draft.applications.unshift({
           id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           archived: false,
+          reapplicationOf: latestPrior ? latestPrior.id : null,
+          attemptNumber: latestPrior ? (Number(latestPrior.attemptNumber) || 1) + 1 : 1,
+          statusHistory: [
+            {
+              status,
+              changedAt: nowIso,
+              note: latestPrior
+                ? `Reapplication linked to prior attempt ${latestPrior.id}`
+                : 'Manual application created'
+            }
+          ],
+          assessmentIds: [],
+          interviewIds: [],
+          offerId: null,
           ...nextObj
         });
       }
     });
 
+    setReapplyConflict(null);
     setEditingApp(null);
     addToast('Application saved ✓', 'success');
   };
@@ -188,17 +270,22 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
     e.preventDefault();
     const form = e.target;
     mutateState((draft) => {
-      const target = draft.applications.find((a) => a.id === appId);
-      if (target) {
-        target.offerDetails = {
-          ctc: form.ctc.value.trim(),
-          fixedPay: form.fixedPay.value.trim(),
-          variablePay: form.variablePay.value.trim(),
-          joiningDate: form.joiningDate.value,
-          location: form.location.value.trim(),
-          responseDeadline: form.responseDeadline.value
-        };
-      }
+      upsertOfferInDraft(draft, {
+        applicationId: appId,
+        ctc: form.ctc.value.trim(),
+        fixedPay: form.fixedPay.value.trim(),
+        variablePay: form.variablePay.value.trim(),
+        joiningBonus: form.joiningBonus?.value.trim() || '',
+        equity: form.equity?.value.trim() || '',
+        location: form.location.value.trim(),
+        workMode: form.workMode?.value || 'unknown',
+        bondAgreement: form.bondAgreement?.value.trim() || '',
+        probation: form.probation?.value.trim() || '',
+        writtenOfferStatus: form.writtenOfferStatus?.value || 'Pending',
+        joiningDate: form.joiningDate.value,
+        responseDeadline: form.responseDeadline.value,
+        notes: form.offerNotes?.value.trim() || ''
+      });
     });
     setEditingOfferId(null);
     addToast('Offer details saved ✓', 'success');
@@ -267,21 +354,41 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                   {offer.offerDetails ? (
                     <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
                       CTC: <strong>{offer.offerDetails.ctc || '—'}</strong> · Fixed: {offer.offerDetails.fixedPay || '—'} ·
-                      Variable: {offer.offerDetails.variablePay || '—'} · Joining: {offer.offerDetails.joiningDate || '—'} ·
-                      Location: {offer.offerDetails.location || '—'} · Reply by: {offer.offerDetails.responseDeadline || '—'}
+                      Variable: {offer.offerDetails.variablePay || '—'} · Joining Bonus: {offer.offerDetails.joiningBonus || '—'} ·
+                      Equity: {offer.offerDetails.equity || '—'} · Joining: {offer.offerDetails.joiningDate || '—'} ·
+                      Location: {offer.offerDetails.location || '—'} ({offer.offerDetails.workMode || 'unknown'}) ·
+                      Bond: {offer.offerDetails.bondAgreement || 'None'} · Probation: {offer.offerDetails.probation || '—'} ·
+                      Reply by: {offer.offerDetails.responseDeadline || '—'}
                     </div>
                   ) : (
                     <div className="mvp-muted-note">No compensation/deadline breakdown recorded yet.</div>
                   )}
 
                   {editingOfferId === offer.id && (
-                    <form onSubmit={(e) => handleSaveOfferDetails(e, offer.id)} className="mvp-inline-form" style={{ marginTop: '8px' }}>
-                      <input name="ctc" placeholder="Total CTC (e.g. ₹10 LPA)" defaultValue={offer.offerDetails?.ctc || ''} />
-                      <input name="fixedPay" placeholder="Fixed pay" defaultValue={offer.offerDetails?.fixedPay || ''} />
+                    <form onSubmit={(e) => handleSaveOfferDetails(e, offer.id)} className="mvp-form-grid" style={{ marginTop: '8px' }}>
+                      <input name="fixedPay" placeholder="Fixed base pay (e.g. ₹8.5 LPA)" defaultValue={offer.offerDetails?.fixedPay || ''} />
                       <input name="variablePay" placeholder="Variable pay" defaultValue={offer.offerDetails?.variablePay || ''} />
-                      <input name="joiningDate" type="date" defaultValue={offer.offerDetails?.joiningDate || ''} />
+                      <input name="joiningBonus" placeholder="Joining bonus" defaultValue={offer.offerDetails?.joiningBonus || ''} />
+                      <input name="equity" placeholder="Equity / ESOP" defaultValue={offer.offerDetails?.equity || ''} />
+                      <input name="ctc" placeholder="Headline CTC (≠ take-home)" defaultValue={offer.offerDetails?.ctc || ''} />
                       <input name="location" placeholder="Location" defaultValue={offer.offerDetails?.location || offer.location || ''} />
-                      <input name="responseDeadline" type="date" defaultValue={offer.offerDetails?.responseDeadline || ''} />
+                      <select name="workMode" defaultValue={offer.offerDetails?.workMode || 'unknown'}>
+                        <option value="unknown">Work mode: unknown</option>
+                        <option value="onsite">Onsite</option>
+                        <option value="hybrid">Hybrid</option>
+                        <option value="remote">Remote</option>
+                      </select>
+                      <input name="bondAgreement" placeholder="Bond / service agreement" defaultValue={offer.offerDetails?.bondAgreement || ''} />
+                      <input name="probation" placeholder="Probation period (e.g. 6 months)" defaultValue={offer.offerDetails?.probation || ''} />
+                      <select name="writtenOfferStatus" defaultValue={offer.offerDetails?.writtenOfferStatus || 'Pending'}>
+                        <option value="Pending">Written offer: Pending</option>
+                        <option value="Verbal">Verbal</option>
+                        <option value="Written received">Written received</option>
+                        <option value="Accepted">Accepted</option>
+                      </select>
+                      <input name="joiningDate" type="date" title="Joining date" defaultValue={offer.offerDetails?.joiningDate || ''} />
+                      <input name="responseDeadline" type="date" title="Response deadline" defaultValue={offer.offerDetails?.responseDeadline || ''} />
+                      <input name="offerNotes" placeholder="Offer notes" defaultValue={offer.offerDetails?.notes || ''} />
                       <button type="submit" className="btn btn-primary btn-xs">Save Terms</button>
                     </form>
                   )}
@@ -303,6 +410,47 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                   ))}
                 </ul>
               )}
+            </div>
+          </div>
+
+          <div style={{ marginTop: '12px' }}>
+            <div className="mvp-muted-note" style={{ marginBottom: '6px' }}>
+              <strong>Offer Comparison Matrix:</strong> Headline CTC is never equal to monthly take-home pay — compare Fixed Base, Variable, Joining Bonus, Equity, Bond, and Probation separately.
+            </div>
+            <div className="mvp-table-wrap">
+              <table className="mvp-table" data-testid="offer-comparison-table">
+                <thead>
+                  <tr>
+                    <th>Company & Role</th>
+                    <th>Fixed Base</th>
+                    <th>Variable</th>
+                    <th>Joining Bonus</th>
+                    <th>Equity</th>
+                    <th>Headline CTC</th>
+                    <th>Location & Mode</th>
+                    <th>Bond & Probation</th>
+                    <th>Deadline</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offers.map((offer) => {
+                    const od = offer.offerDetails || {};
+                    return (
+                      <tr key={`cmp-${offer.id}`}>
+                        <td><strong>{offer.company}</strong> — {offer.role}</td>
+                        <td>{od.fixedPay || '—'}</td>
+                        <td>{od.variablePay || '—'}</td>
+                        <td>{od.joiningBonus || '—'}</td>
+                        <td>{od.equity || '—'}</td>
+                        <td>{od.ctc || offer.salaryRange || '—'}</td>
+                        <td>{od.location || offer.location || '—'} ({od.workMode || 'unknown'})</td>
+                        <td>{od.bondAgreement || 'None'} / {od.probation || '—'}</td>
+                        <td>{od.responseDeadline || '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -362,7 +510,55 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
             <span>Show archived</span>
           </label>
         </div>
+
+        {/* PRD §6.1 Pipeline Stage Summary Strip */}
+        <div className="mvp-pill-row" style={{ marginTop: '10px' }} data-testid="pipeline-stage-bar">
+          {APPLICATION_PIPELINE_STAGES.map((stage) => {
+            const count = stageCounts[stage.id] || 0;
+            const active = statusFilter === stage.id;
+            return (
+              <button
+                key={stage.id}
+                type="button"
+                className={`btn btn-xs ${active ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setStatusFilter(active ? 'all' : stage.id)}
+              >
+                {stage.label} ({count})
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {/* DUPLICATE ACTIVE REQUISITION GUARD */}
+      {reapplyConflict && (
+        <div className="mvp-banner mvp-banner-warn" data-testid="duplicate-active-banner">
+          <div>
+            <strong>One active record per requisition enforced:</strong>{' '}
+            You already have an active record for <strong>{reapplyConflict.existing.company} — {reapplyConflict.existing.role}</strong> ({reapplyConflict.existing.status}).
+            Edit the existing application or archive/close it before starting a reapplication.
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              onClick={() => {
+                setEditingApp(reapplyConflict.existing);
+                setReapplyConflict(null);
+              }}
+            >
+              Edit Existing Record
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setReapplyConflict(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* FOLLOW-UP REMINDERS */}
       {followUpsDue.length > 0 && (
@@ -509,6 +705,14 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
               </select>
             </label>
             <label className="mvp-field">
+              <span>Internship / PPO Evidence</span>
+              <select name="internshipPpoStatus" defaultValue={editingApp.internshipPpoStatus || 'Unverified'}>
+                {PPO_EVIDENCE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            </label>
+            <label className="mvp-field">
               <span>Status</span>
               <select name="status" defaultValue={editingApp.status || 'Saved'}>
                 {APPLICATION_STATUSES.map((st) => (
@@ -621,8 +825,14 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
             const qEval = evaluateQualityApplication(app);
             const dup = isDuplicateApplication(
               app,
-              applications.filter((other) => other.id !== app.id)
+              applications.filter((other) => other.id !== app.id && !other.reapplicationOf && app.reapplicationOf !== other.id)
             );
+            const linkedAssessments = assessments.filter((x) => x.applicationId === app.id);
+            const linkedInterviews = interviews.filter((x) => x.applicationId === app.id);
+            const isExpanded = expandedDetailsId === app.id;
+            const detailTab = detailTabByApp[app.id] || 'assessments';
+            const isTerminal = OUTCOME_TERMINAL_STATUSES.has(app.status);
+
             return (
               <div key={app.id} className="card mvp-app-row" data-testid={`app-item-${app.id}`}>
                 <div className="mvp-job-top">
@@ -630,11 +840,24 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                     <div className="mvp-job-title-row">
                       <strong>{app.company}</strong>
                       <span>— {app.role}</span>
+                      {app.attemptNumber > 1 && (
+                        <span className="mvp-badge mvp-badge-neutral">
+                          Attempt #{app.attemptNumber}
+                        </span>
+                      )}
+                      {app.confirmationStatus === 'user_confirmed' && (
+                        <span className="mvp-badge mvp-badge-likely_eligible">Submitted ✓</span>
+                      )}
                       {qEval.isQuality ? (
                         <span className="mvp-badge mvp-badge-likely_eligible">Quality ✓</span>
                       ) : (
                         <span className="mvp-badge mvp-badge-neutral" title={qEval.missing.join(' | ')}>
                           Not Quality ({qEval.missing.length} missing)
+                        </span>
+                      )}
+                      {app.employmentType === 'internship' && (
+                        <span className="mvp-badge mvp-badge-neutral">
+                          PPO: {app.internshipPpoStatus || 'Unverified'}
                         </span>
                       )}
                       {dup && <span className="mvp-badge mvp-badge-warn">Duplicate match</span>}
@@ -644,7 +867,13 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                       Verification: <strong>{app.verificationLevel || 'unverified'}</strong> · Eligibility:{' '}
                       <strong>{app.eligibilityResult || 'unclear'}</strong> · Applied:{' '}
                       {app.dateApplied || 'Not yet'} · Follow-up: {app.followUpDate || '—'} · Source: {app.source || '—'}
+                      {app.referralContact ? ` · Contact: ${app.referralContact}` : ''}
                     </div>
+                    {app.nextAction && (
+                      <div className="mvp-muted-note">
+                        Next action: <strong>{app.nextAction}</strong>
+                      </div>
+                    )}
                     {!qEval.isQuality && (
                       <div className="mvp-muted-note">
                         Quality criteria missing: {qEval.missing[0]}
@@ -653,19 +882,28 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                   </div>
 
                   <div className="mvp-job-actions">
+                    {app.jobUrl && (
+                      <a
+                        className="btn btn-ghost btn-xs"
+                        href={app.jobUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setPendingApplyTarget({ application: app })}
+                        data-testid={`app-apply-link-${app.id}`}
+                      >
+                        Apply Link ↗
+                      </a>
+                    )}
                     <select
                       aria-label={`Status for ${app.company} ${app.role}`}
                       value={app.status}
                       onChange={(e) => {
                         const nextStatus = e.target.value;
+                        const nowIso = new Date().toISOString();
                         mutateState((draft) => {
-                          const target = draft.applications.find((x) => x.id === app.id);
-                          if (target) {
-                            target.status = nextStatus;
-                            if (nextStatus === 'Applied' && !target.dateApplied) {
-                              target.dateApplied = todayIso;
-                            }
-                          }
+                          transitionApplicationStatusInDraft(draft, app.id, nextStatus, {
+                            nowIso
+                          });
                         });
                       }}
                     >
@@ -673,6 +911,29 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                         <option key={st} value={st}>{st}</option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setExpandedDetailsId(isExpanded ? null : app.id)}
+                      data-testid={`app-details-btn-${app.id}`}
+                    >
+                      {isExpanded ? 'Hide Process' : `Process (${linkedAssessments.length} OA · ${linkedInterviews.length} Int)`}
+                    </button>
+                    {isTerminal && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        data-testid={`reapply-btn-${app.id}`}
+                        onClick={() => {
+                          mutateState((draft) => {
+                            createReapplicationInDraft(draft, app.id);
+                          });
+                          addToast(`Recorded new reapplication attempt for ${app.company} (prior history preserved)`, 'success');
+                        }}
+                      >
+                        Reapply
+                      </button>
+                    )}
                     <button className="btn btn-ghost btn-xs" onClick={() => setEditingApp(app)}>
                       Edit
                     </button>
@@ -689,11 +950,178 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
                     </button>
                   </div>
                 </div>
+
+                {isExpanded && (
+                  <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid={`app-process-panel-${app.id}`}>
+                    <div className="mvp-pill-row" style={{ marginBottom: '8px' }}>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${detailTab === 'assessments' ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'assessments' }))}
+                      >
+                        Assessments ({linkedAssessments.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${detailTab === 'interviews' ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'interviews' }))}
+                      >
+                        Interviews ({linkedInterviews.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${detailTab === 'history' ? 'btn-primary' : 'btn-ghost'}`}
+                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'history' }))}
+                      >
+                        Stage History ({(app.statusHistory || []).length})
+                      </button>
+                    </div>
+
+                    {detailTab === 'assessments' && (
+                      <div>
+                        <form
+                          className="mvp-form-grid"
+                          data-testid={`assessment-form-${app.id}`}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const f = e.target;
+                            mutateState((draft) => {
+                              upsertAssessmentInDraft(draft, {
+                                applicationId: app.id,
+                                type: f.type.value.trim() || 'Online Assessment',
+                                platform: f.platform.value.trim(),
+                                dueDate: f.dueDate.value,
+                                status: f.asmtStatus.value,
+                                topics: f.topics.value,
+                                nextAction: f.nextAction.value.trim()
+                              });
+                            });
+                            f.reset();
+                            addToast('Assessment saved ✓', 'success');
+                          }}
+                        >
+                          <input name="type" placeholder="Type (e.g. OA / Take-home)" defaultValue="Online Assessment" />
+                          <input name="platform" placeholder="Platform (HackerRank, Codility...)" />
+                          <input name="dueDate" type="date" title="Due date" />
+                          <select name="asmtStatus" defaultValue="Scheduled">
+                            <option value="Scheduled">Scheduled</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="Submitted">Submitted</option>
+                            <option value="Cleared">Cleared</option>
+                            <option value="Not Cleared">Not Cleared</option>
+                          </select>
+                          <input name="topics" placeholder="Topics (comma-separated: SQL, Arrays)" />
+                          <input name="nextAction" placeholder="Next action" />
+                          <button type="submit" className="btn btn-primary btn-xs">+ Log Assessment</button>
+                        </form>
+                        {linkedAssessments.length > 0 && (
+                          <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
+                            {linkedAssessments.map((asmt) => (
+                              <li key={asmt.id} style={{ fontSize: '12px' }}>
+                                <strong>{asmt.type}</strong> ({asmt.platform || 'Platform —'}) · Due: {asmt.dueDate || '—'} ·{' '}
+                                Status: <strong>{asmt.status}</strong>
+                                {asmt.topics?.length ? ` · Topics: ${asmt.topics.join(', ')}` : ''}
+                                {asmt.nextAction ? ` · Next: ${asmt.nextAction}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {detailTab === 'interviews' && (
+                      <div>
+                        <form
+                          className="mvp-form-grid"
+                          data-testid={`interview-form-${app.id}`}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const f = e.target;
+                            mutateState((draft) => {
+                              upsertInterviewInDraft(draft, {
+                                applicationId: app.id,
+                                round: f.round.value.trim() || 'Technical Round 1',
+                                scheduledAt: f.scheduledAt.value,
+                                topics: f.topics.value,
+                                outcome: f.outcome.value,
+                                selfAssessment: f.selfAssessment.value.trim(),
+                                feedback: f.feedback.value.trim(),
+                                nextAction: f.nextAction.value.trim()
+                              });
+                            });
+                            f.reset();
+                            addToast('Interview logged ✓', 'success');
+                          }}
+                        >
+                          <input name="round" placeholder="Round (e.g. Technical Round 1)" defaultValue="Technical Round 1" />
+                          <input name="scheduledAt" type="date" title="Interview date" />
+                          <input name="topics" placeholder="Topics tested (comma-separated)" />
+                          <select name="outcome" defaultValue="Pending">
+                            <option value="Pending">Outcome: Pending</option>
+                            <option value="Advanced">Advanced</option>
+                            <option value="Offer">Offer</option>
+                            <option value="Rejected">Rejected</option>
+                          </select>
+                          <input name="selfAssessment" placeholder="Self-assessment (what went well / gaps)" />
+                          <input name="feedback" placeholder="Feedback received" />
+                          <input name="nextAction" placeholder="Next action / prep follow-up" />
+                          <button type="submit" className="btn btn-primary btn-xs">+ Log Interview</button>
+                        </form>
+                        {linkedInterviews.length > 0 && (
+                          <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
+                            {linkedInterviews.map((intv) => (
+                              <li key={intv.id} style={{ fontSize: '12px' }}>
+                                <strong>{intv.round}</strong> · Date: {intv.scheduledAt || '—'} · Outcome: <strong>{intv.outcome}</strong>
+                                {intv.topics?.length ? ` · Topics: ${intv.topics.join(', ')}` : ''}
+                                {intv.selfAssessment ? ` · Self: ${intv.selfAssessment}` : ''}
+                                {intv.feedback ? ` · Feedback: ${intv.feedback}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {detailTab === 'history' && (
+                      <div>
+                        {Array.isArray(app.statusHistory) && app.statusHistory.length > 0 ? (
+                          <ul className="mvp-task-list">
+                            {app.statusHistory.map((h, idx) => (
+                              <li key={`${app.id}-h-${idx}`} style={{ fontSize: '12px' }}>
+                                <strong>{h.status}</strong> · {String(h.changedAt || '').slice(0, 10)}
+                                {h.note ? ` — ${h.note}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div className="mvp-muted-note">No prior stage transitions logged yet.</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
+
+      <ApplyConfirmationDialog
+        target={pendingApplyTarget}
+        onCancel={() => setPendingApplyTarget(null)}
+        onConfirm={(payload) => {
+          mutateState((draft) => {
+            confirmExternalSubmissionInDraft(draft, {
+              applicationId: payload.application?.id,
+              resumeVersion: payload.resumeVersion,
+              referralContact: payload.referralContact,
+              notes: payload.notes
+            });
+          });
+          setPendingApplyTarget(null);
+          addToast(`Confirmed submission for ${payload.application?.company || 'application'} ✓`, 'success');
+        }}
+      />
     </div>
   );
 }

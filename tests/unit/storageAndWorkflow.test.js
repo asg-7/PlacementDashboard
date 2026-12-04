@@ -111,14 +111,18 @@ describe('LocalStorage safety, compression, migration & reminders (§15, §3)', 
     expect(mockStorage.getItem(STORAGE_KEY_2027)).toBeTruthy();
   });
 
-  it('evaluates >48h welcome-back, >7d export reminder, and dynamic countdown', () => {
+  it('evaluates >48h welcome-back, >48h or 10+ mutations export reminder, and dynamic countdown', () => {
     const now = new Date('2026-12-10T10:00:00Z');
     expect(shouldShowWelcomeBack('2026-12-07T00:00:00Z', now)).toBe(true);
     expect(shouldShowWelcomeBack('2026-12-09T12:00:00Z', now)).toBe(false);
 
     expect(shouldShowExportReminder({ lastExportAt: null }, now)).toBe(true);
-    expect(shouldShowExportReminder({ lastExportAt: '2026-12-01T00:00:00Z' }, now)).toBe(true);
-    expect(shouldShowExportReminder({ lastExportAt: '2026-12-08T00:00:00Z' }, now)).toBe(false);
+    // 58h since last export (>48h threshold) -> true
+    expect(shouldShowExportReminder({ lastExportAt: '2026-12-08T00:00:00Z', mutationsSinceLastExport: 0 }, now)).toBe(true);
+    // 34h since last export (<48h) and <10 mutations -> false
+    expect(shouldShowExportReminder({ lastExportAt: '2026-12-09T00:00:00Z', mutationsSinceLastExport: 3 }, now)).toBe(false);
+    // 34h since last export (<48h) but 10 mutations -> true
+    expect(shouldShowExportReminder({ lastExportAt: '2026-12-09T00:00:00Z', mutationsSinceLastExport: 10 }, now)).toBe(true);
 
     expect(daysUntilTarget('2027-02-01', new Date('2027-01-31T12:00:00'))).toBe(1);
   });

@@ -2,7 +2,8 @@ name: Fetch Verified ATS Jobs
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # 7:00 AM IST daily = 01:30 UTC
+    - cron: '30 1 * * *'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/jobs.feed.json data/source-health.json data/failed-fetches.json
+          git add public/data/jobs_feed.json public/data/source_health.json public/data/failed_fetches.json data/jobs.feed.json data/source-health.json data/failed-fetches.json
           if ! git diff --staged --quiet; then
             git commit -m "chore(feeds): refresh verified ATS job feeds"
             git push

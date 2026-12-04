@@ -3,59 +3,101 @@
  */
 
 export const APPLICATION_STATUSES = [
+  'To review',
   'Discovered',
   'Saved',
+  'Ready to apply',
   'Verified',
   'Referral Requested',
   'Applied',
+  'Assessment',
   'OA Scheduled',
   'OA Completed',
+  'Technical interview',
   'Technical Interview',
   'Managerial Interview',
+  'HR / final round',
   'HR',
   'Offer',
+  'Accepted',
   'Rejected',
   'Withdrawn',
+  'Closed',
+  'No response',
   'Expired'
+];
+
+export const PPO_EVIDENCE_OPTIONS = [
+  'Documented',
+  'Credible but incomplete',
+  'Unverified',
+  'No PPO pathway'
 ];
 
 export const SUBMITTED_STATUSES = new Set([
   'Applied',
+  'Assessment',
   'OA Scheduled',
   'OA Completed',
+  'Technical interview',
   'Technical Interview',
   'Managerial Interview',
+  'HR / final round',
   'HR',
-  'Offer'
+  'Offer',
+  'Accepted'
 ]);
 
 export const ACTIVE_PROCESS_STATUSES = new Set([
   'Applied',
+  'Assessment',
   'OA Scheduled',
   'OA Completed',
+  'Technical interview',
   'Technical Interview',
   'Managerial Interview',
+  'HR / final round',
   'HR'
 ]);
 
 export const AWAITING_FOLLOWUP_STATUSES = new Set([
   'Referral Requested',
   'Applied',
+  'Assessment',
   'OA Scheduled',
   'OA Completed',
+  'Technical interview',
   'Technical Interview',
   'Managerial Interview',
+  'HR / final round',
   'HR'
+]);
+
+export const OUTCOME_TERMINAL_STATUSES = new Set([
+  'Accepted',
+  'Rejected',
+  'Withdrawn',
+  'Closed',
+  'No response',
+  'Expired'
 ]);
 
 /**
  * Checks whether an application counts as a submitted application (never Saved/Discovered/Expired).
- * Note: Rejected records only count as submitted if dateApplied is recorded.
+ * Note: Rejected/Withdrawn/Closed/No response records only count as submitted if dateApplied is recorded.
  */
 export function isSubmittedApplication(app) {
   if (!app) return false;
   if (SUBMITTED_STATUSES.has(app.status)) return true;
-  if (app.status === 'Rejected' && Boolean(app.dateApplied)) return true;
+  if (
+    (app.status === 'Rejected' ||
+      app.status === 'Withdrawn' ||
+      app.status === 'Closed' ||
+      app.status === 'No response') &&
+    Boolean(app.dateApplied)
+  ) {
+    return true;
+  }
   return false;
 }
 

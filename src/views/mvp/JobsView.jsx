@@ -1,5 +1,18 @@
 import { useMemo, useState } from 'react';
-import { evaluateGate2Eligibility, inferRoleLane } from '../../utils/eligibility';
+import { LoadingState, StateBanner } from '../../components/shared/StatePatterns';
+import RolePrepPanel from '../../components/shared/RolePrepPanel';
+import Top10JobsPanel from '../../components/shared/Top10JobsPanel';
+import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
+import { confirmExternalSubmissionInDraft } from '../../domain/applicationPipeline';
+import { createJob } from '../../domain/canonicalModel';
+import { PRD_ELIGIBILITY_LABELS, classifyJobEligibility } from '../../domain/jobClassifier';
+import {
+  SALARY_CONFIDENCE_LABELS,
+  classifyLocationPriority,
+  parseJobInput
+} from '../../domain/jobParser';
+import { fetchJobFromUrl } from '../../services/urlIntake';
+import { inferRoleLane } from '../../utils/eligibility';
 import { isFeedRefreshStale, isJobVerificationStale } from '../../utils/quality';
 import {
   ROLE_LANES,
@@ -23,10 +36,14 @@ const VERIFICATION_RANK = {
 };
 
 const ELIGIBILITY_RANK = {
-  likely_eligible: 0,
-  unclear: 1,
-  likely_ineligible: 2,
-  not_eligible: 3
+  eligible: 0,
+  likely_eligible: 1,
+  internship_ppo_verified: 2,
+  unclear: 3,
+  internship_ppo_unclear: 4,
+  likely_ineligible: 5,
+  not_eligible: 6,
+  senior: 7
 };
 
 const ACTIONS_FETCH_URL =
@@ -39,7 +56,9 @@ export default function JobsView({
   onNavigate,
   sourceHealth = { sources: [] },
   failedFetches = { failures: [] },
+  refreshingFeed = false,
   onReloadFeed,
+  onRunLiveRefresh,
   onReevaluateJobs
 }) {
   const [subTab, setSubTab] = useState('jobs'); // 'jobs' | 'health' | 'companies' | 'linkedin'
@@ -50,11 +69,16 @@ export default function JobsView({
   const [verificationFilter, setVerificationFilter] = useState('all');
   const [salaryFilter, setSalaryFilter] = useState('all');
   const [showIneligible, setShowIneligible] = useState(false);
+  const [showClosedHistory, setShowClosedHistory] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [intakePath, setIntakePath] = useState('manual'); // 'url' | 'paste' | 'manual'
+  const [fetchingUrl, setFetchingUrl] = useState(false);
+  const [urlFallbackMsg, setUrlFallbackMsg] = useState('');
+  const [parseConfidence, setParseConfidence] = useState('');
   const [expandedJdIds, setExpandedJdIds] = useState({});
   const [benchmarkJobId, setBenchmarkJobId] = useState(null);
 
-  const [draftJob, setDraftJob] = useState({
+  const emptyDraft = {
     url: '',
     company: '',
     title: '',
@@ -62,19 +86,92 @@ export default function JobsView({
     location: '',
     workMode: 'unknown',
     employmentType: 'full_time',
-    salaryStatus: 'unknown',
+    requiredExperience: '',
+    graduationEligibilityWording: '',
+    skillsText: '',
+    preferredSkillsText: '',
+    salaryStatus: 'undisclosed',
     salaryRange: '',
     deadline: '',
     source: 'Manual Capture',
     sourceType: 'manual_only',
     joiningAfterGraduation: 'unknown',
     notes: ''
-  });
+  };
+  const [draftJob, setDraftJob] = useState(emptyDraft);
+  const [pendingApplyTarget, setPendingApplyTarget] = useState(null);
 
   const liveEligibility = useMemo(
-    () => evaluateGate2Eligibility(draftJob.description, state.settings),
-    [draftJob.description, state.settings]
+    () =>
+      classifyJobEligibility(
+        {
+          title: draftJob.title,
+          description: draftJob.description,
+          location: draftJob.location,
+          employmentType: draftJob.employmentType
+        },
+        state.settings
+      ),
+    [draftJob.title, draftJob.description, draftJob.location, draftJob.employmentType, state.settings]
   );
+
+  const applyParsedToDraft = (parsed, sourceLabel = 'Parsed JD') => {
+    setDraftJob((prev) => ({
+      ...prev,
+      url: parsed.officialApplicationUrl || prev.url,
+      company: parsed.company || prev.company,
+      title: parsed.title || prev.title,
+      description: parsed.rawDescription || prev.description,
+      location: parsed.location && parsed.location !== 'unknown' ? parsed.location : prev.location,
+      workMode: parsed.workMode !== 'unknown' ? parsed.workMode : prev.workMode,
+      employmentType: parsed.employmentType || prev.employmentType,
+      requiredExperience: parsed.requiredExperience || prev.requiredExperience,
+      graduationEligibilityWording: parsed.graduationEligibilityWording || prev.graduationEligibilityWording,
+      skillsText: (parsed.skills || []).join(', '),
+      preferredSkillsText: (parsed.preferredSkills || []).join(', '),
+      salaryStatus: parsed.salaryStatus || prev.salaryStatus,
+      salaryRange: parsed.disclosedSalaryRange || prev.salaryRange,
+      source: prev.source === 'Manual Capture' ? sourceLabel : prev.source
+    }));
+    setParseConfidence(parsed.parserConfidence || 'medium');
+  };
+
+  const handleFetchUrl = async () => {
+    if (!draftJob.url.trim()) {
+      addToast('Enter a public job URL first', 'warning');
+      return;
+    }
+    setUrlFallbackMsg('');
+    setFetchingUrl(true);
+    const res = await fetchJobFromUrl(draftJob.url);
+    setFetchingUrl(false);
+
+    if (!res.ok) {
+      setUrlFallbackMsg(res.message || 'Could not fetch URL automatically. Paste the job description below.');
+      setDraftJob((prev) => ({ ...prev, url: res.url || prev.url }));
+      setIntakePath('paste');
+      return;
+    }
+
+    applyParsedToDraft(res.parsed, 'URL Capture');
+    setDraftJob((prev) => ({ ...prev, sourceType: 'url_capture', source: 'URL Capture' }));
+    addToast(`URL parsed (${res.parsed.parserConfidence} confidence) — review fields before saving`, 'success');
+  };
+
+  const handleParsePastedJd = () => {
+    if (!draftJob.description.trim()) {
+      addToast('Paste a job description first', 'warning');
+      return;
+    }
+    const parsed = parseJobInput({
+      url: draftJob.url,
+      rawText: draftJob.description,
+      company: draftJob.company,
+      title: draftJob.title
+    });
+    applyParsedToDraft(parsed, 'Pasted JD');
+    addToast(`JD parsed (${parsed.parserConfidence} confidence) — review fields before saving`, 'success');
+  };
 
   const handleCreateJob = (e) => {
     e.preventDefault();
@@ -84,38 +181,63 @@ export default function JobsView({
     }
 
     const nowIso = new Date().toISOString();
-    const evalResult = evaluateGate2Eligibility(draftJob.description, state.settings);
+    const evalResult = classifyJobEligibility(
+      {
+        title: draftJob.title,
+        description: draftJob.description,
+        location: draftJob.location,
+        employmentType: draftJob.employmentType
+      },
+      state.settings
+    );
     const storedJd = prepareJobDescriptionForStorage(draftJob.description, false);
     const roleLane = inferRoleLane(draftJob.title, draftJob.description);
+    const locationInfo = classifyLocationPriority(draftJob.location);
+    const skills = draftJob.skillsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const preferredSkills = draftJob.preferredSkillsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-    const newJob = {
+    const newJob = createJob({
       id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       company: draftJob.company.trim(),
       title: draftJob.title.trim(),
       officialApplicationUrl: draftJob.url.trim(),
+      canonicalJobUrl: draftJob.url.trim(),
       sourceType: draftJob.sourceType,
       sourceIdentifier: draftJob.source.trim() || 'Manual Capture',
-      location: draftJob.location.trim(),
+      location: locationInfo.normalizedLocation,
+      locationPriorityRank: locationInfo.priorityRank,
       workMode: draftJob.workMode,
       employmentType: draftJob.employmentType,
       jobDescriptionCompressed: storedJd.compressed,
       jdTruncated: storedJd.truncated,
-      requiredExperience: '',
-      graduationEligibilityWording: evalResult.matchedText,
-      skills: [],
+      requiredExperience: draftJob.requiredExperience.trim(),
+      graduationEligibilityWording: draftJob.graduationEligibilityWording.trim() || evalResult.matchedText,
+      skills,
+      preferredSkills,
       salaryStatus: draftJob.salaryStatus,
-      disclosedSalaryRange: draftJob.salaryStatus === 'disclosed' ? draftJob.salaryRange.trim() : '',
-      benchmarkNote: null,
+      disclosedSalaryRange:
+        draftJob.salaryStatus !== 'undisclosed' && draftJob.salaryStatus !== 'unknown'
+          ? draftJob.salaryRange.trim()
+          : '',
       applicationDeadline: draftJob.deadline,
       postingDate: '',
       firstSeen: nowIso,
       lastSeen: nowIso,
       lastChecked: nowIso,
       verificationLevel: 'unverified',
-      eligibilityResult: evalResult.result,
+      eligibilityResult: evalResult.label,
+      eligibilityDisplayLabel: evalResult.displayLabel,
       eligibilityExplanation: evalResult.explanation,
+      eligibilityReasonCodes: evalResult.reasonCodes,
+      eligibilityEvidence: evalResult.evidence,
       matchedJdText: evalResult.matchedText,
-      eligibilityRuleApplied: evalResult.ruleApplied,
+      eligibilityRuleApplied: evalResult.reasonCodes[0] || null,
       conflictingText: evalResult.conflictingText,
       missingUserInfo: evalResult.missingUserInfo,
       humanConfirmations: evalResult.humanConfirmations,
@@ -125,32 +247,20 @@ export default function JobsView({
           : evalResult.joiningAfterGraduation,
       roleFitResult: roleLane,
       applicationStatus: 'Discovered',
-      notes: draftJob.notes.trim()
-    };
+      notes: draftJob.notes.trim(),
+      nowIso
+    });
 
     mutateState((draft) => {
       draft.jobs.unshift(newJob);
     });
 
-    setDraftJob({
-      url: '',
-      company: '',
-      title: '',
-      description: '',
-      location: '',
-      workMode: 'unknown',
-      employmentType: 'full_time',
-      salaryStatus: 'unknown',
-      salaryRange: '',
-      deadline: '',
-      source: 'Manual Capture',
-      sourceType: 'manual_only',
-      joiningAfterGraduation: 'unknown',
-      notes: ''
-    });
+    setDraftJob(emptyDraft);
+    setUrlFallbackMsg('');
+    setParseConfidence('');
     setShowAddForm(false);
     addToast(
-      `Job captured (${evalResult.result})${storedJd.truncated ? ' — unsaved JD truncated to 15 KB' : ''}`,
+      `Job captured (${evalResult.displayLabel})${storedJd.truncated ? ' — unsaved JD truncated to 15 KB' : ''}`,
       'success'
     );
   };
@@ -187,23 +297,26 @@ export default function JobsView({
       return;
     }
 
+    const canonicalId = job.canonical_job_id || job.id;
     const nowDate = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
     const fullJd = readJobDescription(job);
     const storedJd = prepareJobDescriptionForStorage(fullJd, true);
 
     mutateState((draft) => {
-      const targetJob = draft.jobs.find((j) => j.id === job.id);
+      const targetJob = draft.jobs.find((j) => j.id === job.id || j.canonical_job_id === canonicalId);
       if (targetJob) {
         targetJob.applicationStatus = 'Saved';
+        targetJob.saved = true;
         targetJob.jobDescriptionCompressed = storedJd.compressed;
         targetJob.jdTruncated = storedJd.truncated;
       }
       draft.applications.unshift({
         id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        jobId: job.id,
+        jobId: canonicalId,
         company: job.company,
         role: job.title,
-        jobUrl: job.officialApplicationUrl || '',
+        jobUrl: job.officialApplicationUrl || job.canonicalJobUrl || '',
         jobDescriptionCompressed: storedJd.compressed,
         location: job.location || '',
         employmentType: job.employmentType || 'full_time',
@@ -212,6 +325,8 @@ export default function JobsView({
         eligibilityResult: job.eligibilityResult || 'unclear',
         verificationLevel: job.verificationLevel || 'unverified',
         status: 'Saved',
+        confirmationStatus: 'unconfirmed',
+        statusHistory: [{ status: 'Saved', changedAt: nowIso, note: 'Saved from Jobs tracker' }],
         dateSaved: nowDate,
         dateApplied: '',
         deadline: job.applicationDeadline || '',
@@ -222,6 +337,15 @@ export default function JobsView({
         notes: job.notes || '',
         companyResearchNote: '',
         source: job.sourceIdentifier || 'Jobs Tracker',
+        internshipPpoStatus:
+          job.employmentType === 'internship'
+            ? job.eligibilityResult === 'internship_ppo_verified'
+              ? 'Documented'
+              : 'Unverified'
+            : 'Unverified',
+        assessmentIds: [],
+        interviewIds: [],
+        offerId: null,
         tailoredCoverLetter: false,
         customisedResume: false,
         referralRequested: false,
@@ -282,9 +406,13 @@ export default function JobsView({
       const bConfirmed = b.verificationLevel === 'manually_confirmed' ? 0 : 1;
       if (aConfirmed !== bConfirmed) return aConfirmed - bConfirmed;
 
-      const aElig = ELIGIBILITY_RANK[a.eligibilityResult] ?? 1;
-      const bElig = ELIGIBILITY_RANK[b.eligibilityResult] ?? 1;
+      const aElig = ELIGIBILITY_RANK[a.eligibilityResult] ?? 3;
+      const bElig = ELIGIBILITY_RANK[b.eligibilityResult] ?? 3;
       if (aElig !== bElig) return aElig - bElig;
+
+      const aLoc = a.locationPriorityRank ?? classifyLocationPriority(a.location).priorityRank;
+      const bLoc = b.locationPriorityRank ?? classifyLocationPriority(b.location).priorityRank;
+      if (aLoc !== bLoc) return aLoc - bLoc;
 
       const aVer = VERIFICATION_RANK[a.verificationLevel] ?? 3;
       const bVer = VERIFICATION_RANK[b.verificationLevel] ?? 3;
@@ -292,12 +420,25 @@ export default function JobsView({
     });
   }, [state.jobs, employmentFilter, laneFilter, eligibilityFilter, verificationFilter, salaryFilter, search]);
 
-  const primaryJobs = filteredJobs.filter(
-    (j) => j.eligibilityResult !== 'likely_ineligible' && j.eligibilityResult !== 'not_eligible'
+  const closedJobs = filteredJobs.filter(
+    (j) => j.activeStatus === 'Closed' || j.activeStatus === 'Expired'
   );
-  const ineligibleJobs = filteredJobs.filter(
-    (j) => j.eligibilityResult === 'likely_ineligible' || j.eligibilityResult === 'not_eligible'
+  const openFilteredJobs = filteredJobs.filter(
+    (j) => j.activeStatus !== 'Closed' && j.activeStatus !== 'Expired'
   );
+  const primaryJobs = openFilteredJobs.filter(
+    (j) =>
+      j.eligibilityResult !== 'likely_ineligible' &&
+      j.eligibilityResult !== 'not_eligible' &&
+      j.eligibilityResult !== 'senior'
+  );
+  const ineligibleJobs = openFilteredJobs.filter(
+    (j) =>
+      j.eligibilityResult === 'likely_ineligible' ||
+      j.eligibilityResult === 'not_eligible' ||
+      j.eligibilityResult === 'senior'
+  );
+  const latestRefreshRun = (state.refreshRuns || [])[0] || null;
 
   const feedStale = isFeedRefreshStale(state.meta?.lastJobRefreshAt);
 
@@ -322,16 +463,54 @@ export default function JobsView({
               <span className={`mvp-badge mvp-badge-ver-${job.verificationLevel}`}>
                 {job.verificationLevel}
               </span>
+              {job.activeStatus && (
+                <span className={`mvp-badge mvp-badge-${job.activeStatus === 'Closed' || job.activeStatus === 'Expired' || job.activeStatus === 'Source error' ? 'not_eligible' : job.activeStatus === 'Closing soon' ? 'warn' : 'neutral'}`}>
+                  {job.activeStatus}
+                </span>
+              )}
+              {Array.isArray(job.sources) && job.sources.length > 1 && (
+                <span className="mvp-badge mvp-badge-ahead">
+                  {job.sources.length} sources linked
+                </span>
+              )}
               {stale && <span className="mvp-badge mvp-badge-warn">stale (&gt;7d)</span>}
             </div>
             <div className="mvp-muted-note">
               Source: <strong>{job.sourceType}</strong> ({job.sourceIdentifier}) · Lane:{' '}
               <strong>{job.roleFitResult || 'Other'}</strong> · Type: <strong>{job.employmentType}</strong> ·{' '}
-              Location: {job.location || 'Not specified'} ({job.workMode || 'unknown'}) ·{' '}
+              Location: {job.location || 'unknown'} ({job.workMode || 'unknown'}) ·{' '}
               Salary: <strong>{job.salaryStatus}</strong>
-              {job.salaryStatus === 'disclosed' && job.disclosedSalaryRange ? ` (${job.disclosedSalaryRange})` : ''} ·{' '}
+              {job.salaryStatus !== 'undisclosed' && job.salaryStatus !== 'unknown' && job.disclosedSalaryRange
+                ? ` (${job.disclosedSalaryRange})`
+                : ''} ·{' '}
               Join after grad: <strong>{job.joiningAfterGraduation || 'unknown'}</strong>
+              {Array.isArray(job.skills) && job.skills.length > 0 && ` · Skills: ${job.skills.slice(0, 6).join(', ')}`}
             </div>
+            <div className="mvp-muted-note">
+              Posted: {(job.posted_date || job.postingDate || 'Unknown').slice(0, 10)} ·{' '}
+              Discovered: {(job.discovered_date || job.discoveredDate || job.firstSeen || 'Unknown').slice(0, 10)} ·{' '}
+              Checked: {(job.last_checked_date || job.lastChecked || 'Unknown').slice(0, 10)} ·{' '}
+              Confirmed active: {(job.last_confirmed_active_date || job.lastConfirmedActive || 'Unconfirmed').slice(0, 10)}
+            </div>
+            {job.duplicateReviewStatus === 'possible_duplicate' && (
+              <div className="mvp-banner mvp-banner-warn" style={{ marginTop: '6px', padding: '6px 10px' }}>
+                <span style={{ fontSize: '12px' }}>
+                  Possible duplicate of {job.possibleDuplicateOf} (similarity {Math.round((job.possibleDuplicateSimilarity || 0) * 100)}%). Review before applying.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() =>
+                    mutateState((draft) => {
+                      const target = draft.jobs.find((x) => x.id === job.id);
+                      if (target) target.duplicateReviewStatus = 'confirmed_distinct';
+                    })
+                  }
+                >
+                  Confirm Distinct
+                </button>
+              </div>
+            )}
           </div>
           <div className="mvp-job-actions">
             {job.officialApplicationUrl && (
@@ -340,6 +519,8 @@ export default function JobsView({
                 href={job.officialApplicationUrl}
                 target="_blank"
                 rel="noreferrer"
+                onClick={() => setPendingApplyTarget({ job })}
+                data-testid={`job-open-url-${job.id}`}
               >
                 Open URL
               </a>
@@ -368,7 +549,7 @@ export default function JobsView({
         {/* §6.3 Required Full Eligibility Explanation */}
         <div className="mvp-elig-box">
           <div>
-            <strong>Eligibility ({job.eligibilityResult}):</strong> {job.eligibilityExplanation}
+            <strong>Eligibility ({PRD_ELIGIBILITY_LABELS[job.eligibilityResult] || job.eligibilityResult}):</strong> {job.eligibilityExplanation}
             {job.eligibilityRuleApplied ? ` [Rule: ${job.eligibilityRuleApplied}]` : ''}
           </div>
           <div>
@@ -395,6 +576,12 @@ export default function JobsView({
             </div>
           )}
         </div>
+
+        <RolePrepPanel
+          job={job}
+          curriculumLinks={state.curriculumLinks || []}
+          onNavigate={onNavigate}
+        />
 
         <div className="mvp-job-meta-row" style={{ marginTop: '8px' }}>
           <button
@@ -480,9 +667,14 @@ export default function JobsView({
             >
               Refresh (Actions)
             </a>
+            {onRunLiveRefresh && (
+              <button className="btn btn-ghost btn-xs" onClick={onRunLiveRefresh} disabled={refreshingFeed}>
+                {refreshingFeed ? 'Refreshing...' : 'Refresh Now (Live ATS)'}
+              </button>
+            )}
             {onReloadFeed && (
-              <button className="btn btn-ghost btn-xs" onClick={onReloadFeed}>
-                Reload Dataset
+              <button className="btn btn-ghost btn-xs" onClick={onReloadFeed} disabled={refreshingFeed}>
+                Reload Feed Artifact
               </button>
             )}
             {onReevaluateJobs && (
@@ -526,10 +718,65 @@ export default function JobsView({
 
       {showAddForm && (
         <form onSubmit={handleCreateJob} className="card mvp-capture-form" data-testid="manual-job-form">
-          <h3>Manual Job Capture</h3>
-          <p className="mvp-muted-note">
-            Pasted text is recorded as Unverified (manual_only) — never claimed as independently fetched.
-          </p>
+          <div className="card-header-row" style={{ marginBottom: '8px' }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Job Intake &amp; Deterministic Parser</h3>
+              <p className="mvp-muted-note">
+                Capture via public URL, pasted JD text, or manual entry. Raw text and original URL are preserved alongside editable fields.
+              </p>
+            </div>
+            <div className="mvp-pill-row">
+              <button
+                type="button"
+                className={`btn btn-xs ${intakePath === 'url' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setIntakePath('url')}
+                data-testid="intake-tab-url"
+              >
+                1. Paste URL
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${intakePath === 'paste' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setIntakePath('paste')}
+                data-testid="intake-tab-paste"
+              >
+                2. Paste JD
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${intakePath === 'manual' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setIntakePath('manual')}
+                data-testid="intake-tab-manual"
+              >
+                3. Manual / Review
+              </button>
+            </div>
+          </div>
+
+          {urlFallbackMsg && (
+            <div style={{ marginBottom: '10px' }}>
+              <StateBanner
+                tone="warn"
+                title="URL Fetch Fallback"
+                message={urlFallbackMsg}
+                onDismiss={() => setUrlFallbackMsg('')}
+                testId="url-fallback-banner"
+              />
+            </div>
+          )}
+
+          {fetchingUrl && (
+            <div style={{ marginBottom: '10px' }}>
+              <LoadingState label="Fetching public job URL..." detail="Checking public endpoint with timeout and safety guards." />
+            </div>
+          )}
+
+          {parseConfidence && (
+            <div className="mvp-muted-note" style={{ marginBottom: '8px' }}>
+              Parser confidence: <strong>{parseConfidence}</strong> — review and edit any extracted field below before saving.
+            </div>
+          )}
+
           <div className="mvp-form-grid">
             <label className="mvp-field">
               <span>Company *</span>
@@ -553,13 +800,25 @@ export default function JobsView({
             </label>
             <label className="mvp-field">
               <span>Official Application URL</span>
-              <input
-                name="url"
-                type="url"
-                value={draftJob.url}
-                onChange={(e) => setDraftJob({ ...draftJob, url: e.target.value })}
-                placeholder="https://..."
-              />
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  name="url"
+                  type="url"
+                  style={{ flex: 1 }}
+                  value={draftJob.url}
+                  onChange={(e) => setDraftJob({ ...draftJob, url: e.target.value })}
+                  placeholder="https://..."
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={handleFetchUrl}
+                  disabled={fetchingUrl}
+                  data-testid="fetch-job-url-btn"
+                >
+                  Fetch URL
+                </button>
+              </div>
             </label>
             <label className="mvp-field">
               <span>Employment Type</span>
@@ -574,12 +833,12 @@ export default function JobsView({
               </select>
             </label>
             <label className="mvp-field">
-              <span>Location</span>
+              <span>Location (missing = unknown)</span>
               <input
                 name="location"
                 value={draftJob.location}
                 onChange={(e) => setDraftJob({ ...draftJob, location: e.target.value })}
-                placeholder="e.g. Bengaluru"
+                placeholder="e.g. Bengaluru or unknown"
               />
             </label>
             <label className="mvp-field">
@@ -596,18 +855,20 @@ export default function JobsView({
               </select>
             </label>
             <label className="mvp-field">
-              <span>Salary Status</span>
+              <span>Salary Confidence</span>
               <select
                 name="salaryStatus"
                 value={draftJob.salaryStatus}
                 onChange={(e) => setDraftJob({ ...draftJob, salaryStatus: e.target.value })}
               >
-                <option value="unknown">Unknown</option>
-                <option value="disclosed">Disclosed</option>
-                <option value="ask_recruiter">Ask Recruiter</option>
+                {SALARY_CONFIDENCE_LABELS.map((lbl) => (
+                  <option key={lbl} value={lbl}>{lbl}</option>
+                ))}
+                <option value="disclosed">disclosed</option>
+                <option value="unknown">unknown</option>
               </select>
             </label>
-            {draftJob.salaryStatus === 'disclosed' && (
+            {draftJob.salaryStatus !== 'undisclosed' && draftJob.salaryStatus !== 'unknown' && (
               <label className="mvp-field">
                 <span>Disclosed Salary Range</span>
                 <input
@@ -636,23 +897,51 @@ export default function JobsView({
                 placeholder="LinkedIn post / Official careers"
               />
             </label>
+            <label className="mvp-field">
+              <span>Extracted Skills (comma-separated)</span>
+              <input
+                name="skillsText"
+                value={draftJob.skillsText}
+                onChange={(e) => setDraftJob({ ...draftJob, skillsText: e.target.value })}
+                placeholder="e.g. Python, SQL"
+              />
+            </label>
+            <label className="mvp-field">
+              <span>Experience / Batch Wording</span>
+              <input
+                name="requiredExperience"
+                value={draftJob.requiredExperience}
+                onChange={(e) => setDraftJob({ ...draftJob, requiredExperience: e.target.value })}
+                placeholder="e.g. 0-1 years / 2027 batch"
+              />
+            </label>
           </div>
 
           <label className="mvp-field" style={{ marginTop: '10px' }}>
-            <span>Full Job Description</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span>Full Job Description (Raw Text Preserved)</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={handleParsePastedJd}
+                data-testid="parse-jd-btn"
+              >
+                Auto-Parse JD Fields
+              </button>
+            </div>
             <textarea
               name="description"
               rows={5}
               value={draftJob.description}
               onChange={(e) => setDraftJob({ ...draftJob, description: e.target.value })}
-              placeholder="Paste the full JD text to run full eligibility evaluation..."
+              placeholder="Paste the full JD text to auto-parse fields and classify eligibility..."
             />
           </label>
 
-          <div className="mvp-elig-box" style={{ marginTop: '8px' }}>
+          <div className="mvp-elig-box" style={{ marginTop: '8px' }} data-testid="live-eligibility-preview">
             <strong>Live Eligibility Preview:</strong>{' '}
-            <span className={`mvp-badge mvp-badge-${liveEligibility.result}`}>{liveEligibility.result}</span>{' '}
-            — {liveEligibility.explanation}
+            <span className={`mvp-badge mvp-badge-${liveEligibility.label}`}>{liveEligibility.label}</span>{' '}
+            <span>({liveEligibility.displayLabel})</span> — {liveEligibility.explanation}
             {liveEligibility.matchedText && (
               <span>
                 {' '}· Matched: <mark className="mvp-jd-match">{liveEligibility.matchedText}</mark>
@@ -681,6 +970,15 @@ export default function JobsView({
 
       {subTab === 'jobs' && (
         <>
+          <Top10JobsPanel
+            state={state}
+            mutateState={mutateState}
+            addToast={addToast}
+            onNavigate={onNavigate}
+            onPromoteToApplication={handlePromoteToApplication}
+            compact
+          />
+
           <div className="card">
             <div className="mvp-pill-row" role="tablist" aria-label="Employment type filter">
               {EMPLOYMENT_TYPES.map((t) => {
@@ -713,10 +1011,13 @@ export default function JobsView({
               </select>
               <select value={eligibilityFilter} onChange={(e) => setEligibilityFilter(e.target.value)}>
                 <option value="all">All Eligibility</option>
-                <option value="likely_eligible">Likely Eligible</option>
-                <option value="unclear">Unclear</option>
-                <option value="likely_ineligible">Likely Ineligible</option>
-                <option value="not_eligible">Not Eligible</option>
+                <option value="eligible">{PRD_ELIGIBILITY_LABELS.eligible}</option>
+                <option value="likely_eligible">{PRD_ELIGIBILITY_LABELS.likely_eligible}</option>
+                <option value="internship_ppo_verified">{PRD_ELIGIBILITY_LABELS.internship_ppo_verified}</option>
+                <option value="internship_ppo_unclear">{PRD_ELIGIBILITY_LABELS.internship_ppo_unclear}</option>
+                <option value="unclear">{PRD_ELIGIBILITY_LABELS.unclear}</option>
+                <option value="not_eligible">{PRD_ELIGIBILITY_LABELS.not_eligible}</option>
+                <option value="senior">{PRD_ELIGIBILITY_LABELS.senior}</option>
               </select>
               <select value={verificationFilter} onChange={(e) => setVerificationFilter(e.target.value)}>
                 <option value="all">All Verification</option>
@@ -726,10 +1027,12 @@ export default function JobsView({
                 <option value="unverified">Unverified</option>
               </select>
               <select value={salaryFilter} onChange={(e) => setSalaryFilter(e.target.value)}>
-                <option value="all">All Salary Status</option>
-                <option value="disclosed">Disclosed</option>
-                <option value="unknown">Unknown</option>
-                <option value="ask_recruiter">Ask Recruiter</option>
+                <option value="all">All Salary Confidence</option>
+                {SALARY_CONFIDENCE_LABELS.map((lbl) => (
+                  <option key={lbl} value={lbl}>{lbl}</option>
+                ))}
+                <option value="disclosed">disclosed</option>
+                <option value="unknown">unknown</option>
               </select>
             </div>
           </div>
@@ -749,14 +1052,34 @@ export default function JobsView({
                     onClick={() => setShowIneligible(!showIneligible)}
                     aria-expanded={showIneligible}
                   >
-                    {showIneligible ? 'Hide' : 'Show'} Likely Ineligible / Not Eligible Jobs ({ineligibleJobs.length})
+                    {showIneligible ? 'Hide' : 'Show'} Senior / Not Eligible Jobs ({ineligibleJobs.length})
                   </button>
                   <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
-                    Collapsed by default so you can inspect excluded listings and exact matched JD reasons anytime.
+                    Senior and ineligible roles are excluded from the recommended entry-level feed and kept here for audit/history.
                   </p>
                   {showIneligible && (
                     <div className="mvp-stack" style={{ marginTop: '12px' }}>
                       {ineligibleJobs.map(renderJobCard)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {closedJobs.length > 0 && (
+                <div className="card" style={{ marginTop: '12px' }} data-testid="closed-jobs-drawer">
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowClosedHistory(!showClosedHistory)}
+                    aria-expanded={showClosedHistory}
+                  >
+                    {showClosedHistory ? 'Hide' : 'Show'} Closed / Expired History ({closedJobs.length})
+                  </button>
+                  <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                    Closed and expired postings are retained in history and never silently deleted.
+                  </p>
+                  {showClosedHistory && (
+                    <div className="mvp-stack" style={{ marginTop: '12px' }}>
+                      {closedJobs.map(renderJobCard)}
                     </div>
                   )}
                 </div>
@@ -770,8 +1093,20 @@ export default function JobsView({
         <div className="card" data-testid="source-health-panel">
           <h3>Automated ATS Source Health</h3>
           <p className="mvp-muted-note">
-            Last feed run: <strong>{sourceHealth.updatedAt || 'Never'}</strong>. Reload Dataset reads the latest saved feed locally; Refresh (Actions) opens GitHub Actions without storing any token in the browser.
+            Last feed run: <strong>{sourceHealth.updatedAt || 'Never'}</strong> · Target schedule: <strong>7:00 AM IST daily</strong> (GitHub Actions `30 1 * * *` → `public/data/jobs_feed.json`). Reload Feed Artifact merges the latest saved read-only JSON without storing any token in the browser.
           </p>
+          {latestRefreshRun && (
+            <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid="refresh-report-card">
+              <strong>Latest Merge Report ({latestRefreshRun.trigger} · {latestRefreshRun.overallStatus}):</strong>{' '}
+              New: <strong>{latestRefreshRun.counts.new}</strong> · Updated:{' '}
+              <strong>{latestRefreshRun.counts.updated}</strong> · Confirmed active:{' '}
+              <strong>{latestRefreshRun.counts.confirmedActive}</strong> · Closed/Expired:{' '}
+              <strong>{latestRefreshRun.counts.closedOrExpired}</strong> · Duplicates linked:{' '}
+              <strong>{latestRefreshRun.counts.duplicatesLinked}</strong> · Senior/Ineligible:{' '}
+              <strong>{latestRefreshRun.counts.ineligibleFiltered}</strong> · Failed sources:{' '}
+              <strong>{latestRefreshRun.counts.failedSources}</strong>
+            </div>
+          )}
           <div className="mvp-table-wrap" style={{ marginTop: '10px' }}>
             <table className="mvp-table">
               <thead>
@@ -893,19 +1228,25 @@ export default function JobsView({
               <thead>
                 <tr>
                   <th>Company</th>
-                  <th>Lanes</th>
-                  <th>Tier</th>
+                  <th>Locations</th>
                   <th>ATS</th>
+                  <th>Status</th>
+                  <th>Last Tested</th>
                   <th>Official Careers URL</th>
                 </tr>
               </thead>
               <tbody>
                 {(state.companies || []).map((co) => (
                   <tr key={co.id}>
-                    <td><strong>{co.name}</strong></td>
-                    <td>{(co.role_lanes || []).join(', ')}</td>
-                    <td>Tier {co.priority_tier}</td>
-                    <td>{co.ats_type}</td>
+                    <td><strong>{co.company_name || co.name}</strong></td>
+                    <td>{(co.primary_locations || co.cities || co.role_lanes || []).join(', ')}</td>
+                    <td>{co.ats_provider || co.ats_type}</td>
+                    <td>
+                      <span className={`mvp-badge mvp-badge-${(co.source_status || co.test_status) === 'verified_active' ? 'likely_eligible' : (co.source_status || co.test_status) === 'failed' ? 'not_eligible' : 'unclear'}`}>
+                        {co.source_status || co.test_status || 'unverified'}
+                      </span>
+                    </td>
+                    <td>{co.last_tested_date || co.last_verified || 'Never'}</td>
                     <td>
                       <input
                         placeholder="Paste verified official careers URL..."
@@ -914,10 +1255,12 @@ export default function JobsView({
                           mutateState((draft) => {
                             const target = draft.companies.find((x) => x.id === co.id);
                             if (target) {
-                              target.official_careers_url = e.target.value.trim() || null;
-                              target.last_verified = e.target.value.trim()
-                                ? new Date().toISOString().slice(0, 10)
-                                : null;
+                              const nextUrl = e.target.value.trim() || null;
+                              target.official_careers_url = nextUrl;
+                              target.careers_url = nextUrl;
+                              const d = nextUrl ? new Date().toISOString().slice(0, 10) : null;
+                              target.last_verified = d;
+                              target.last_tested_date = d;
                             }
                           })
                         }
@@ -930,6 +1273,26 @@ export default function JobsView({
           </div>
         </div>
       )}
+
+      <ApplyConfirmationDialog
+        target={pendingApplyTarget}
+        onCancel={() => setPendingApplyTarget(null)}
+        onConfirm={(payload) => {
+          mutateState((draft) => {
+            confirmExternalSubmissionInDraft(draft, {
+              job: payload.job,
+              resumeVersion: payload.resumeVersion,
+              referralContact: payload.referralContact,
+              notes: payload.notes
+            });
+          });
+          setPendingApplyTarget(null);
+          addToast(
+            `Marked "${payload.job?.title}" at ${payload.job?.company} as Applied ✓`,
+            'success'
+          );
+        }}
+      />
     </div>
   );
 }

@@ -27,9 +27,9 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     );
     await page.getByRole('button', { name: 'Save Job' }).click();
 
-    await expect(page.getByText('Synthetic Analytics Corp')).toBeVisible();
+    await expect(page.locator('.mvp-job-card', { hasText: 'Synthetic Analytics Corp' })).toBeVisible();
     await expect(page.locator('.mvp-job-card .mvp-badge-likely_eligible')).toHaveText('likely_eligible');
-    await expect(page.locator('mark.mvp-jd-match')).toHaveText('2027 graduates');
+    await expect(page.locator('.mvp-job-card mark.mvp-jd-match')).toHaveText('2027 graduates');
 
     // 2. Add an application from the job
     await page
@@ -52,7 +52,7 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     // 4. Reload and verify persistence
     await page.reload();
     await page.getByTestId('nav-jobs').click();
-    await expect(page.getByText('Synthetic Analytics Corp')).toBeVisible();
+    await expect(page.locator('.mvp-job-card', { hasText: 'Synthetic Analytics Corp' })).toBeVisible();
     await page.getByTestId('nav-applications').click();
     await expect(page.getByText('Junior Data Analyst')).toBeVisible();
     await page.getByTestId('nav-outreach').click();

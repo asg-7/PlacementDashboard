@@ -1,112 +1,55 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { EmptyState } from '../../components/shared/StatePatterns';
+import Top10JobsPanel from '../../components/shared/Top10JobsPanel';
 import {
-  daysUntilTarget,
-  getStartOfCurrentWeekIso,
-  shouldShowExportReminder
-} from '../../utils/storage';
-import {
-  AWAITING_FOLLOWUP_STATUSES,
-  evaluateQualityApplication,
-  isFeedRefreshStale,
-  isSubmittedApplication
-} from '../../utils/quality';
+  DAILY_TIME_BLOCKS,
+  buildCrossGateActionQueue,
+  completeActionItemInDraft,
+  computeTodayDashboardMetrics,
+  logDailyTimeSessionInDraft
+} from '../../domain/todayCoach';
+import { evaluateQualityApplication, isFeedRefreshStale, isSubmittedApplication } from '../../utils/quality';
+import { daysUntilTarget, shouldShowExportReminder } from '../../utils/storage';
 
 export default function TodayView({
   state,
   mutateState,
+  addToast,
   onNavigate,
   showWelcomeBack,
   onDismissWelcomeBack,
-  onExportJson
+  onExportJson,
+  sourceHealth = null,
+  failedFetches = null
 }) {
   const [editingTargets, setEditingTargets] = useState(false);
+  const [editingAllocation, setEditingAllocation] = useState(false);
   const [editingCheckpointId, setEditingCheckpointId] = useState(null);
   const [cpDraft, setCpDraft] = useState({ targetApps: '', targetOutreach: '', targetDsa: '' });
+  const [logMinutesInput, setLogMinutesInput] = useState({});
 
-  const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
-  const weekStartIso = getStartOfCurrentWeekIso(now);
+  const now = useMemo(() => new Date(), []);
+  const metrics = useMemo(
+    () => computeTodayDashboardMetrics(state, { now, sourceHealth, failedFetches }),
+    [state, now, sourceHealth, failedFetches]
+  );
+  const actionQueue = useMemo(
+    () => buildCrossGateActionQueue(state, { todayIso: metrics.todayIso }),
+    [state, metrics.todayIso]
+  );
+
+  const todayIso = metrics.todayIso;
   const daysLeft = daysUntilTarget('2027-02-01', now);
-
-  const jobs = state.jobs || [];
-  const fullTimeJobs = jobs.filter((j) => (j.employmentType || 'full_time') === 'full_time');
-  const ftEligible = fullTimeJobs.filter((j) => j.eligibilityResult === 'likely_eligible');
-  const ftUnclear = fullTimeJobs.filter((j) => j.eligibilityResult === 'unclear');
-  const awaitingReview = jobs.filter(
-    (j) => j.eligibilityResult === 'unclear' || j.verificationLevel === 'unverified'
-  );
-
   const applications = (state.applications || []).filter((a) => !a.archived);
-  const submittedThisWeek = applications.filter(
-    (a) => isSubmittedApplication(a) && (a.dateApplied || '') >= weekStartIso
-  );
-  const qualityThisWeek = submittedThisWeek.filter(
-    (a) => evaluateQualityApplication(a).isQuality
-  );
-  const awaitingFollowUp = applications.filter((a) => {
-    if (!AWAITING_FOLLOWUP_STATUSES.has(a.status)) return false;
-    if (!a.followUpDate) return true;
-    return a.followUpDate <= todayIso;
-  });
-  const offers = applications.filter((a) => a.status === 'Offer');
-
-  const outreachThisWeek = (state.outreach || []).filter(
-    (c) => (c.dateContacted || '') >= weekStartIso && c.stage !== 'Identified'
-  );
-
-  const dsaLogs = state.preparation?.dsaLogs || [];
-  const dsaIndependentThisWeek = dsaLogs.filter(
-    (d) => d.independent && (d.date || '') >= weekStartIso
-  );
-
-  const targets = state.weeklyTargets || {
-    applicationsPerWeek: 40,
-    outreachPerWeek: 25,
-    dsaPerWeek: 15
-  };
-
+  const offers = applications.filter((a) => a.status === 'Offer' || a.status === 'Accepted');
+  const targets = metrics.weeklyTargets;
   const studyTasks = state.preparation?.studyTasks || [];
   const openStudyTasks = studyTasks.filter((t) => !t.done).slice(0, 4);
 
-  // Build next 3 meaningful application/outreach actions
-  const nextActions = [];
-  for (const app of awaitingFollowUp.slice(0, 2)) {
-    nextActions.push({
-      id: `act-app-${app.id}`,
-      label: `Follow up: ${app.company} (${app.role})`,
-      detail: `Status: ${app.status}${app.followUpDate ? ` · Due ${app.followUpDate}` : ''}`,
-      targetTab: 'applications'
-    });
-  }
-  for (const job of ftEligible.filter((j) => !applications.some((a) => a.jobId === j.id)).slice(0, 2)) {
-    if (nextActions.length >= 3) break;
-    nextActions.push({
-      id: `act-job-${job.id}`,
-      label: `Verify & apply: ${job.company} — ${job.title}`,
-      detail: `Eligibility: ${job.eligibilityResult} (${job.verificationLevel})`,
-      targetTab: 'jobs'
-    });
-  }
-  const outreachFollowUps = (state.outreach || []).filter(
-    (o) => o.followUpDate && o.followUpDate <= todayIso && o.stage !== 'Closed' && o.stage !== 'Referred'
-  );
-  for (const contact of outreachFollowUps) {
-    if (nextActions.length >= 3) break;
-    nextActions.push({
-      id: `act-out-${contact.id}`,
-      label: `Message ${contact.name} (${contact.company || 'Target'})`,
-      detail: `Outreach stage: ${contact.stage} · Follow-up ${contact.followUpDate}`,
-      targetTab: 'outreach'
-    });
-  }
-
-  const showExportBanner = shouldShowExportReminder(state.meta, now);
+  const showExportBanner = shouldShowExportReminder(state.meta, now, state.userPreferences);
+  const mutationsSinceExport = Number(state.meta?.mutationsSinceLastExport) || 0;
   const feedStale = isFeedRefreshStale(state.meta?.lastJobRefreshAt, now);
-  const smallPoolWarning = ftEligible.length + ftUnclear.length < 50;
-
-  const totalSubmittedAllTime = applications.filter(isSubmittedApplication).length;
-  const totalOutreachAllTime = (state.outreach || []).filter((o) => o.stage !== 'Identified').length;
-  const totalDsaIndependentAllTime = dsaLogs.filter((d) => d.independent).length;
+  const smallPoolWarning = metrics.ftEligible.length + metrics.ftUnclear.length < 50;
 
   const getCheckpointStatus = (cp) => {
     const hasAppsTarget = Number.isFinite(Number(cp.targetApps)) && Number(cp.targetApps) > 0;
@@ -116,9 +59,9 @@ export default function TodayView({
       return null;
     }
     const ratios = [];
-    if (hasAppsTarget) ratios.push(totalSubmittedAllTime / Number(cp.targetApps));
-    if (hasOutreachTarget) ratios.push(totalOutreachAllTime / Number(cp.targetOutreach));
-    if (hasDsaTarget) ratios.push(totalDsaIndependentAllTime / Number(cp.targetDsa));
+    if (hasAppsTarget) ratios.push(metrics.totalsAllTime.submitted / Number(cp.targetApps));
+    if (hasOutreachTarget) ratios.push(metrics.totalsAllTime.outreach / Number(cp.targetOutreach));
+    if (hasDsaTarget) ratios.push(metrics.totalsAllTime.dsaIndependent / Number(cp.targetDsa));
     const avg = ratios.reduce((a, b) => a + b, 0) / ratios.length;
     if (avg >= 1.05) return 'ahead';
     if (avg >= 0.8) return 'on_track';
@@ -127,15 +70,39 @@ export default function TodayView({
 
   const handleSaveTargets = (e) => {
     e.preventDefault();
-    const form = e.target;
+    const fd = new FormData(e.currentTarget);
+    const nextTargets = {
+      applicationsPerWeek: Math.max(1, Number(fd.get('applicationsPerWeek')) || 15),
+      outreachPerWeek: Math.max(1, Number(fd.get('outreachPerWeek')) || 5),
+      dsaPerWeek: Math.max(1, Number(fd.get('dsaPerWeek')) || 10),
+      portfolioMilestonesPerWeek: Math.max(1, Number(fd.get('portfolioMilestonesPerWeek')) || 1)
+    };
     mutateState((draft) => {
-      draft.weeklyTargets = {
-        applicationsPerWeek: Math.max(1, Number(form.applicationsPerWeek.value) || 40),
-        outreachPerWeek: Math.max(1, Number(form.outreachPerWeek.value) || 25),
-        dsaPerWeek: Math.max(1, Number(form.dsaPerWeek.value) || 15)
+      draft.weeklyTargets = nextTargets;
+      if (!draft.userPreferences) draft.userPreferences = {};
+      draft.userPreferences.weeklyTargets = {
+        ...(draft.userPreferences.weeklyTargets || {}),
+        ...nextTargets
       };
     });
     setEditingTargets(false);
+    addToast?.('Weekly targets updated ✓', 'success');
+  };
+
+  const handleSaveAllocation = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const nextAlloc = {};
+    for (const b of DAILY_TIME_BLOCKS) {
+      const val = Number(fd.get(b.key));
+      nextAlloc[b.key] = Number.isFinite(val) && val >= 0 ? val : b.defaultHours;
+    }
+    mutateState((draft) => {
+      if (!draft.userPreferences) draft.userPreferences = {};
+      draft.userPreferences.dailyTimeAllocationHours = nextAlloc;
+    });
+    setEditingAllocation(false);
+    addToast?.('Daily time allocation updated ✓', 'success');
   };
 
   const handleSaveCheckpoint = (cpId) => {
@@ -149,6 +116,10 @@ export default function TodayView({
     });
     setEditingCheckpointId(null);
   };
+
+  const totalQualityAppCount = applications.filter(
+    (a) => isSubmittedApplication(a) && evaluateQualityApplication(a).isQuality
+  ).length;
 
   return (
     <div className="mvp-page">
@@ -167,9 +138,11 @@ export default function TodayView({
         <div className="mvp-banner mvp-banner-warn" role="status" data-testid="export-reminder-banner">
           <div>
             <strong>Backup reminder:</strong>{' '}
-            {state.meta?.lastExportAt
-              ? `Last JSON export was ${state.meta.lastExportAt.slice(0, 10)} (> 7 days ago).`
-              : 'You have not exported a JSON backup yet.'}{' '}
+            {!state.meta?.lastExportAt
+              ? 'You have not exported a JSON backup yet.'
+              : mutationsSinceExport >= (state.userPreferences?.backupReminderMutationThreshold || 10)
+                ? `${mutationsSinceExport} new change(s) recorded since your last JSON backup (${state.meta.lastExportAt.slice(0, 10)}).`
+                : `Last JSON export was ${state.meta.lastExportAt.slice(0, 10)} (> 48 hours ago).`}{' '}
             LocalStorage is browser-only and does not sync across devices.
           </div>
           <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
@@ -181,6 +154,7 @@ export default function TodayView({
               onClick={() =>
                 mutateState((draft) => {
                   draft.meta.exportBannerDismissedAt = new Date().toISOString();
+                  draft.meta.exportSnoozedAtMutationCount = draft.meta.mutationsSinceLastExport || 0;
                 })
               }
             >
@@ -201,6 +175,30 @@ export default function TodayView({
         </div>
       )}
 
+      {metrics.revisionQueue.dueOrOverdue.length > 0 && (
+        <div className="mvp-banner mvp-banner-info" role="status" data-testid="today-revisions-banner">
+          <div>
+            <strong>DSA Revisions Due ({metrics.revisionQueue.dueOrOverdue.length}):</strong>{' '}
+            {metrics.revisionQueue.overdue.length} overdue, {metrics.revisionQueue.dueToday.length} due today. Keep spaced repetition intervals current.
+          </div>
+          <button className="btn btn-ghost btn-xs" onClick={() => onNavigate('dsa')}>
+            Review Due Revisions
+          </button>
+        </div>
+      )}
+
+      {metrics.openMilestones.length > 0 && (
+        <div className="mvp-banner mvp-banner-info" role="status" data-testid="today-milestones-banner">
+          <div>
+            <strong>Open Project Milestones ({metrics.openMilestones.length}):</strong>{' '}
+            {metrics.openMilestones.slice(0, 2).map((m) => m.title).join(', ')}
+          </div>
+          <button className="btn btn-ghost btn-xs" onClick={() => onNavigate('projects')}>
+            Open Projects
+          </button>
+        </div>
+      )}
+
       {/* TOP HERO / COUNTDOWN */}
       <div className="card mvp-hero-card">
         <div className="mvp-hero-row">
@@ -211,16 +209,21 @@ export default function TodayView({
                 ? `${daysLeft} days until Feb 1, 2027`
                 : `${Math.abs(daysLeft)} days past Feb 1, 2027 (Pivot to Jul–Sep 2027 window)`}
             </h1>
-            <p className="mvp-subtitle">
+            <p className="mvp-subtitle" data-testid="today-refresh-status">
               Today: <strong>{todayIso}</strong> · Target: ₹{state.settings?.minCompensationLpa || 8}+ LPA off-campus ·{' '}
               Last export:{' '}
               <strong>{state.meta?.lastExportAt ? state.meta.lastExportAt.slice(0, 10) : 'Never'}</strong> ·{' '}
-              Last job feed refresh:{' '}
+              Last feed refresh:{' '}
               <strong>
-                {state.meta?.lastJobRefreshAt
-                  ? state.meta.lastJobRefreshAt.slice(0, 10)
-                  : 'Never (use GitHub Actions or Reload Dataset in Jobs)'}
+                {metrics.refreshStatus.lastJobRefreshAt
+                  ? metrics.refreshStatus.lastJobRefreshAt.slice(0, 10)
+                  : 'Never'}
               </strong>
+              {metrics.refreshStatus.totalSources > 0 && (
+                <>
+                  {' '}({metrics.refreshStatus.healthySourceCount} healthy, {metrics.refreshStatus.failedSourceCount} failed)
+                </>
+              )}
             </p>
           </div>
           <div className="mvp-hero-actions">
@@ -237,51 +240,68 @@ export default function TodayView({
         </div>
         {feedStale && (
           <div className="mvp-muted-note">
-            Job feed notice: Automated ATS feed refresh is older than 24h. Open Jobs → Refresh (Actions) or Reload Dataset.
+            Job feed notice: Automated ATS feed refresh is older than 24h. Open Jobs → Refresh or Reload Dataset.
           </div>
         )}
       </div>
 
-      {/* CORE KPI GRID */}
+      {/* NO-DATA HONEST EMPTY ONBOARDING */}
+      {!metrics.hasAnyData && (
+        <EmptyState
+          testId="today-empty-onboarding"
+          title="Workspace has zero records yet"
+          description="No sample jobs, fake applications, or fabricated metrics are injected. Capture/import jobs, restore a JSON backup, or load your starter Learning roadmap to begin."
+          actionLabel="Capture or Reload Jobs"
+          onAction={() => onNavigate('jobs')}
+        />
+      )}
+
+      {/* CORE KPI GRID (ALL REAL RECORD COUNTS) */}
       <div className="mvp-grid-6">
         <div className="metric">
           <div className="metric-label">Submitted This Week</div>
-          <div className="metric-val">{submittedThisWeek.length}</div>
+          <div className="metric-val" data-testid="kpi-submitted-week">{metrics.submittedThisWeek.length}</div>
           <div className="metric-sub">
-            Quality: {qualityThisWeek.length} (Saved jobs excluded)
+            Quality (Wk / All): {metrics.qualityThisWeek.length} / {totalQualityAppCount}
           </div>
         </div>
         <div className="metric">
           <div className="metric-label">Awaiting Follow-up</div>
-          <div className="metric-val">{awaitingFollowUp.length}</div>
+          <div className="metric-val" data-testid="kpi-followup-due">{metrics.awaitingFollowUp.length}</div>
           <div className="metric-sub">Active apps needing check-in</div>
         </div>
         <div className="metric">
-          <div className="metric-label">Awaiting Eligibility Review</div>
-          <div className="metric-val">{awaitingReview.length}</div>
-          <div className="metric-sub">Unclear or unverified jobs</div>
+          <div className="metric-label">Assessments &amp; Interviews</div>
+          <div className="metric-val" data-testid="kpi-hiring-due">
+            {metrics.dueAssessments.length + metrics.upcomingInterviews.length}
+          </div>
+          <div className="metric-sub">
+            {metrics.dueAssessments.length} OA due · {metrics.upcomingInterviews.length} interviews
+          </div>
         </div>
         <div className="metric">
           <div className="metric-label">FT Likely Eligible</div>
-          <div className="metric-val" style={{ color: 'var(--green)' }}>{ftEligible.length}</div>
-          <div className="metric-sub">Full-time roles only</div>
+          <div className="metric-val" style={{ color: 'var(--green)' }}>{metrics.ftEligible.length}</div>
+          <div className="metric-sub">{metrics.awaitingReview.length} awaiting review</div>
         </div>
         <div className="metric">
-          <div className="metric-label">FT Unclear</div>
-          <div className="metric-val" style={{ color: 'var(--amber)' }}>{ftUnclear.length}</div>
-          <div className="metric-sub">Needs JD/recruiter check</div>
+          <div className="metric-label">DSA Revisions Due</div>
+          <div className="metric-val" style={{ color: 'var(--amber)' }}>
+            {metrics.revisionQueue.dueOrOverdue.length}
+          </div>
+          <div className="metric-sub">{metrics.revisionQueue.overdue.length} overdue</div>
         </div>
         <div className="metric">
           <div className="metric-label">DSA Independent (Wk)</div>
-          <div className="metric-val" style={{ color: 'var(--electric)' }}>{dsaIndependentThisWeek.length}</div>
-          <div className="metric-sub">No-hint independent solves</div>
+          <div className="metric-val" style={{ color: 'var(--electric)' }}>{metrics.dsaIndependentThisWeekCount}</div>
+          <div className="metric-sub">Logged today: {metrics.totalLoggedMinutesToday}m</div>
         </div>
       </div>
 
       {smallPoolWarning && (
         <div className="mvp-banner mvp-banner-info">
           <div>
-            <strong>Job supply check ({ftEligible.length + ftUnclear.length} full-time eligible/unclear jobs):</strong>{' '}
+            <strong>Job supply check ({metrics.ftEligible.length + metrics.ftUnclear.length} full-time eligible/unclear jobs):</strong>{' '}
             Fewer than 50 verified/unclear full-time roles are in your tracker. Shift weekly effort toward KIIT alumni outreach, employee referrals, recruiter conversations, and direct career-page checks rather than padding with internships or unverified listings.
           </div>
           <button className="btn btn-ghost btn-xs" onClick={() => onNavigate('outreach')}>
@@ -290,23 +310,33 @@ export default function TodayView({
         </div>
       )}
 
-      {/* WEEKLY TARGETS + NEXT 3 ACTIONS */}
+      {/* TOP 10 JOBS TODAY */}
+      <Top10JobsPanel state={state} mutateState={mutateState} addToast={addToast} onNavigate={onNavigate} compact />
+
+      {/* WEEKLY TARGETS + CROSS-GATE ACTION QUEUE */}
       <div className="mvp-grid-2">
         <div className="card">
           <div className="card-header-row">
             <div>
-              <h3>Weekly Targets & Actual Progress</h3>
-              <p className="mvp-muted-note">Stretch targets — never spam applications or contacts to inflate counts.</p>
+              <h3>Weekly Targets &amp; Actual Progress</h3>
+              <p className="mvp-muted-note">
+                PRD §10.2 defaults (15–20 apps, 5–10 outreach, 10–15 DSA, 1–2 portfolio items). Never spam to inflate counts.
+              </p>
             </div>
-            <button className="btn btn-ghost btn-xs" onClick={() => setEditingTargets(!editingTargets)}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setEditingTargets(!editingTargets)}
+              data-testid="edit-weekly-targets-btn"
+            >
               {editingTargets ? 'Cancel' : 'Edit targets'}
             </button>
           </div>
 
           {editingTargets ? (
-            <form onSubmit={handleSaveTargets} className="mvp-form-stack">
+            <form onSubmit={handleSaveTargets} className="mvp-form-stack" data-testid="weekly-targets-form">
               <label className="mvp-field">
-                <span>Applications / week (Applied+ only)</span>
+                <span>Quality applications / week (Applied+ only)</span>
                 <input name="applicationsPerWeek" type="number" min="1" defaultValue={targets.applicationsPerWeek} />
               </label>
               <label className="mvp-field">
@@ -314,41 +344,57 @@ export default function TodayView({
                 <input name="outreachPerWeek" type="number" min="1" defaultValue={targets.outreachPerWeek} />
               </label>
               <label className="mvp-field">
-                <span>Independent DSA solves / week</span>
+                <span>Independent DSA solves &amp; revisions / week</span>
                 <input name="dsaPerWeek" type="number" min="1" defaultValue={targets.dsaPerWeek} />
+              </label>
+              <label className="mvp-field">
+                <span>Portfolio milestones / checklist items / week</span>
+                <input
+                  name="portfolioMilestonesPerWeek"
+                  type="number"
+                  min="1"
+                  defaultValue={targets.portfolioMilestonesPerWeek}
+                />
               </label>
               <button type="submit" className="btn btn-primary btn-sm">Save Targets</button>
             </form>
           ) : (
-            <div className="mvp-progress-list">
+            <div className="mvp-progress-list" data-testid="weekly-targets-progress">
               <div className="mvp-progress-item">
                 <div className="mvp-progress-head">
                   <span>Applications submitted (Applied or later; excludes Saved)</span>
-                  <strong>{submittedThisWeek.length} / {targets.applicationsPerWeek}</strong>
+                  <strong>{metrics.submittedThisWeek.length} / {targets.applicationsPerWeek}</strong>
                 </div>
-                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((submittedThisWeek.length / targets.applicationsPerWeek) * 100))}%` }} /></div>
+                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((metrics.submittedThisWeek.length / targets.applicationsPerWeek) * 100))}%` }} /></div>
               </div>
               <div className="mvp-progress-item">
                 <div className="mvp-progress-head">
                   <span>Personalised outreach messages (Connection Requested+ / messaged)</span>
-                  <strong>{outreachThisWeek.length} / {targets.outreachPerWeek}</strong>
+                  <strong>{metrics.outreachThisWeek.length} / {targets.outreachPerWeek}</strong>
                 </div>
-                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((outreachThisWeek.length / targets.outreachPerWeek) * 100))}%` }} /></div>
+                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((metrics.outreachThisWeek.length / targets.outreachPerWeek) * 100))}%` }} /></div>
               </div>
               <div className="mvp-progress-item">
                 <div className="mvp-progress-head">
                   <span>Independently solved DSA problems (no AI / no hints)</span>
-                  <strong>{dsaIndependentThisWeek.length} / {targets.dsaPerWeek}</strong>
+                  <strong>{metrics.dsaIndependentThisWeekCount} / {targets.dsaPerWeek}</strong>
                 </div>
-                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((dsaIndependentThisWeek.length / targets.dsaPerWeek) * 100))}%` }} /></div>
+                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((metrics.dsaIndependentThisWeekCount / targets.dsaPerWeek) * 100))}%` }} /></div>
+              </div>
+              <div className="mvp-progress-item">
+                <div className="mvp-progress-head">
+                  <span>Completed project milestones / portfolio items</span>
+                  <strong>{metrics.completedMilestonesThisWeek.length} / {targets.portfolioMilestonesPerWeek}</strong>
+                </div>
+                <div className="mvp-bar"><div className="mvp-bar-fill" style={{ width: `${Math.min(100, Math.round((metrics.completedMilestonesThisWeek.length / targets.portfolioMilestonesPerWeek) * 100))}%` }} /></div>
               </div>
             </div>
           )}
         </div>
 
-        <div className="card">
-          <h3>Next 3 Application / Outreach Actions</h3>
-          {nextActions.length === 0 ? (
+        <div className="card" data-testid="today-action-queue">
+          <h3>Cross-Gate Action Queue ({actionQueue.length})</h3>
+          {actionQueue.length === 0 ? (
             <div className="mvp-empty">
               No queued actions yet. Capture a job in{' '}
               <button className="mvp-link-btn" onClick={() => onNavigate('jobs')}>Jobs</button> or add a contact in{' '}
@@ -356,15 +402,35 @@ export default function TodayView({
             </div>
           ) : (
             <ul className="mvp-action-list">
-              {nextActions.map((act) => (
-                <li key={act.id} className="mvp-action-row">
+              {actionQueue.slice(0, 6).map((act) => (
+                <li key={act.id} className="mvp-action-row" data-testid={`today-action-${act.id}`}>
                   <div>
                     <div className="mvp-action-title">{act.label}</div>
                     <div className="mvp-muted-note">{act.detail}</div>
                   </div>
-                  <button className="btn btn-ghost btn-xs" onClick={() => onNavigate(act.targetTab)}>
-                    Open
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                    {act.canCompleteInline && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-xs"
+                        onClick={() => {
+                          let updated = false;
+                          mutateState((draft) => {
+                            updated = completeActionItemInDraft(draft, act, { now: new Date() });
+                          });
+                          if (updated) {
+                            addToast?.(`Updated source record for "${act.label}" ✓`, 'success');
+                          }
+                        }}
+                        data-testid={`complete-action-${act.id}`}
+                      >
+                        {act.completeLabel || 'Complete'}
+                      </button>
+                    )}
+                    <button className="btn btn-ghost btn-xs" onClick={() => onNavigate(act.targetTab)}>
+                      Open
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -393,6 +459,122 @@ export default function TodayView({
                     />
                     <span>{t.title}</span>
                   </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* DAILY 5.5H TIME ALLOCATION + DUE ASSESSMENTS & INTERVIEWS */}
+      <div className="mvp-grid-2">
+        <div className="card" data-testid="today-time-plan">
+          <div className="card-header-row">
+            <div>
+              <h3>Daily Time Allocation ({metrics.dailyAllocation.totalHours}h planned · {metrics.totalLoggedMinutesToday}m logged today)</h3>
+              <p className="mvp-muted-note">
+                Time is recorded strictly via explicit logging — never inferred from idle tab time.
+              </p>
+            </div>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setEditingAllocation(!editingAllocation)}>
+              {editingAllocation ? 'Cancel' : 'Edit Hours'}
+            </button>
+          </div>
+
+          {editingAllocation ? (
+            <form onSubmit={handleSaveAllocation} className="mvp-form-stack" style={{ marginTop: '10px' }} data-testid="daily-allocation-form">
+              {DAILY_TIME_BLOCKS.map((b) => (
+                <label key={b.key} className="mvp-field">
+                  <span>{b.label} (hours)</span>
+                  <input
+                    name={b.key}
+                    type="number"
+                    step="0.25"
+                    min="0"
+                    defaultValue={metrics.dailyAllocation.allocation[b.key]}
+                  />
+                </label>
+              ))}
+              <button type="submit" className="btn btn-primary btn-sm">Save Daily Plan</button>
+            </form>
+          ) : (
+            <ul className="mvp-task-list" style={{ marginTop: '10px' }}>
+              {DAILY_TIME_BLOCKS.map((b) => {
+                const plannedH = metrics.dailyAllocation.allocation[b.key];
+                const loggedMins = metrics.loggedMinutesByBlock[b.key] || 0;
+                return (
+                  <li key={b.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '13px' }}>
+                      <strong>{b.label}</strong>: {plannedH}h planned · <strong>{loggedMins}m</strong> logged
+                    </span>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <input
+                        type="number"
+                        min="5"
+                        max="300"
+                        placeholder="mins"
+                        aria-label={`Log minutes for ${b.label}`}
+                        value={logMinutesInput[b.key] ?? '30'}
+                        onChange={(e) =>
+                          setLogMinutesInput((prev) => ({ ...prev, [b.key]: e.target.value }))
+                        }
+                        style={{ width: '64px' }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => {
+                          const mins = Number(logMinutesInput[b.key] ?? 30);
+                          if (!Number.isFinite(mins) || mins <= 0) return;
+                          mutateState((draft) => {
+                            logDailyTimeSessionInDraft(draft, {
+                              blockKey: b.key,
+                              minutes: mins,
+                              now: new Date()
+                            });
+                          });
+                          addToast?.(`Logged ${mins}m for ${b.label} ✓`, 'success');
+                        }}
+                        data-testid={`log-time-${b.key}`}
+                      >
+                        + Log
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="card" data-testid="today-hiring-events">
+          <div className="card-header-row">
+            <h3>Assessments, Interviews &amp; Learning Next Actions</h3>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => onNavigate('applications')}>
+              Open Applications
+            </button>
+          </div>
+          {metrics.dueAssessments.length === 0 &&
+          metrics.upcomingInterviews.length === 0 &&
+          metrics.learningNextItems.length === 0 ? (
+            <div className="mvp-muted-note" style={{ marginTop: '8px' }}>
+              No upcoming assessments, pending interviews, or queued learning next actions.
+            </div>
+          ) : (
+            <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
+              {metrics.dueAssessments.slice(0, 3).map((a) => (
+                <li key={`oa-${a.id}`} style={{ fontSize: '12px' }}>
+                  <strong>OA ({a.platform || a.type}):</strong> {a.company} — {a.role} (Due {a.dueDate || '—'})
+                </li>
+              ))}
+              {metrics.upcomingInterviews.slice(0, 3).map((i) => (
+                <li key={`iv-${i.id}`} style={{ fontSize: '12px' }}>
+                  <strong>Interview ({i.round}):</strong> {i.company} — {i.role} ({i.scheduledAt || '—'})
+                </li>
+              ))}
+              {metrics.learningNextItems.slice(0, 3).map((l) => (
+                <li key={`ln-${l.id}`} style={{ fontSize: '12px' }}>
+                  <strong>Learning ({l.category}):</strong> {l.topic} — {l.nextAction || l.status}
                 </li>
               ))}
             </ul>
@@ -450,9 +632,9 @@ export default function TodayView({
                   </div>
                 ) : (
                   <div style={{ marginTop: '8px', fontSize: '12px' }}>
-                    <div>Apps: {totalSubmittedAllTime} / {cp.targetApps ?? '—'}</div>
-                    <div>Outreach: {totalOutreachAllTime} / {cp.targetOutreach ?? '—'}</div>
-                    <div>DSA: {totalDsaIndependentAllTime} / {cp.targetDsa ?? '—'}</div>
+                    <div>Apps: {metrics.totalsAllTime.submitted} / {cp.targetApps ?? '—'}</div>
+                    <div>Outreach: {metrics.totalsAllTime.outreach} / {cp.targetOutreach ?? '—'}</div>
+                    <div>DSA: {metrics.totalsAllTime.dsaIndependent} / {cp.targetDsa ?? '—'}</div>
                     <button
                       className="btn btn-ghost btn-xs"
                       style={{ marginTop: '6px' }}

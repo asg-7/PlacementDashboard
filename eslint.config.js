@@ -31,7 +31,7 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['*.config.js', 'scripts/**/*.mjs'],
+    files: ['*.config.js', 'scripts/**/*.mjs', 'api/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

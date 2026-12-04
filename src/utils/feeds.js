@@ -1,5 +1,6 @@
 import { evaluateGate2Eligibility, inferRoleLane } from './eligibility.js';
 import { normalizeUrlForDup } from './csv.js';
+import { deduplicateJobsCanonical } from '../domain/jobDeduplication.js';
 
 export function stripHtml(html) {
   return String(html || '')
@@ -185,39 +186,8 @@ export function parseWorkdayJobs(companyName, payload, host, nowIso = new Date()
  * Keeps user-confirmed verification / application statuses if already tracked.
  */
 export function deduplicateJobs(jobs = []) {
-  const byKey = new Map();
-
-  for (const job of jobs) {
-    const urlKey = normalizeUrlForDup(job.officialApplicationUrl);
-    const sigKey = `${String(job.company || '').trim().toLowerCase()}::${String(job.title || '').trim().toLowerCase()}::${String(job.location || '').trim().toLowerCase()}`;
-    const lookupKey = urlKey ? `url:${urlKey}` : `sig:${sigKey}`;
-
-    const existing = byKey.get(lookupKey) || (urlKey ? byKey.get(`sig:${sigKey}`) : null);
-    if (!existing) {
-      byKey.set(lookupKey, job);
-      if (urlKey) byKey.set(`sig:${sigKey}`, job);
-    } else {
-      const merged = {
-        ...job,
-        ...existing,
-        lastSeen: job.lastSeen || existing.lastSeen,
-        lastChecked: job.lastChecked || existing.lastChecked,
-        // Preserve manual verification and application status if user already acted
-        verificationLevel:
-          existing.verificationLevel === 'manually_confirmed' || existing.verificationLevel === 'link_checked'
-            ? existing.verificationLevel
-            : job.verificationLevel,
-        applicationStatus:
-          existing.applicationStatus && existing.applicationStatus !== 'Discovered'
-            ? existing.applicationStatus
-            : job.applicationStatus
-      };
-      byKey.set(lookupKey, merged);
-      if (urlKey) byKey.set(`sig:${sigKey}`, merged);
-    }
-  }
-
-  return [...new Set(byKey.values())];
+  void normalizeUrlForDup;
+  return deduplicateJobsCanonical(jobs).jobs;
 }
 
 /**

@@ -1,14 +1,26 @@
-import LZString from 'lz-string';
 import companiesSeed from '../../data/companies.seed.json';
 import hackathonsSeed from '../../data/hackathons.seed.json';
 import seedLinks from '../../data/seed-links.json';
-import jobsFeed from '../../data/jobs.feed.json';
-import { evaluateGate2Eligibility } from './eligibility.js';
-import { deduplicateJobs } from './feeds.js';
+import { classifyJobEligibility } from '../domain/jobClassifier.js';
+import { classifyLocationPriority } from '../domain/jobParser.js';
+import { mergeFeedSnapshotIntoState } from '../domain/jobRefresh.js';
+import { DEFAULT_POST_MVP_IDEAS } from '../domain/projectsAndCredentials.js';
+import {
+  SCHEMA_VERSION,
+  createCompany,
+  createUserPreferences
+} from '../domain/canonicalModel.js';
+import { migrateStateToLatest } from '../domain/migrations.js';
+import {
+  MAX_UNSAVED_JD_BYTES,
+  prepareJobDescriptionForStorage,
+  readJobDescription
+} from './jdCompression.js';
+
+export { MAX_UNSAVED_JD_BYTES, prepareJobDescriptionForStorage, readJobDescription };
 
 export const STORAGE_KEY_2027 = 'placementOS.2027.v1';
 export const LEGACY_BACKUP_KEY = 'placementOS.legacy_backup.v1';
-export const MAX_UNSAVED_JD_BYTES = 15 * 1024;
 export const ESTIMATED_LOCALSTORAGE_QUOTA_BYTES = 5 * 1024 * 1024;
 export const TARGET_DATE_ISO = '2027-02-01';
 
@@ -97,14 +109,24 @@ export const DEFAULT_CHECKPOINTS = [
 ];
 
 export function createInitialState(nowIso = new Date().toISOString()) {
+  const defaultWeeklyTargets = {
+    applicationsPerWeek: 15,
+    outreachPerWeek: 5,
+    dsaPerWeek: 10,
+    portfolioMilestonesPerWeek: 1
+  };
   return {
-    schemaVersion: '2027.2',
+    schemaVersion: SCHEMA_VERSION,
     meta: {
       createdAt: nowIso,
       lastVisitedAt: nowIso,
       lastExportAt: null,
       exportBannerDismissedAt: null,
-      lastJobRefreshAt: jobsFeed.lastSuccessfulRefresh || null,
+      exportSnoozedAtMutationCount: 0,
+      mutationsSinceLastExport: 0,
+      lastRestoredAt: null,
+      migratedFromVersion: null,
+      lastJobRefreshAt: null,
       lastLoadedFeedAt: null,
       pauseApplicationsUntil: null
     },
@@ -126,16 +148,29 @@ export function createInitialState(nowIso = new Date().toISOString()) {
       locationsConfirmed: false,
       workModes: ['remote', 'hybrid', 'on-site']
     },
-    weeklyTargets: {
-      applicationsPerWeek: 40,
-      outreachPerWeek: 25,
-      dsaPerWeek: 15
-    },
+    weeklyTargets: { ...defaultWeeklyTargets },
+    userPreferences: createUserPreferences({
+      weeklyTargets: defaultWeeklyTargets,
+      lastBackupAt: null
+    }),
     checkpoints: DEFAULT_CHECKPOINTS.map((c) => ({ ...c })),
-    companies: companiesSeed.map((c, idx) => ({ id: `seed-co-${idx + 1}`, ...c })),
+    companies: companiesSeed.map((c, idx) => createCompany({ id: `seed-co-${idx + 1}`, ...c }, idx)),
     linkedinShortcuts: DEFAULT_LINKEDIN_SHORTCUTS.map((s) => ({ ...s })),
     jobs: [],
     applications: [],
+    assessments: [],
+    interviews: [],
+    offers: [],
+    learningItems: [],
+    playlists: [],
+    playlistVideos: [],
+    dsaProblems: [],
+    dsaAttempts: [],
+    projects: [],
+    projectMilestones: [],
+    postMvpIdeas: DEFAULT_POST_MVP_IDEAS.map((x) => ({ ...x })),
+    credentials: [],
+    refreshRuns: [],
     outreach: [],
     preparation: {
       minimumDayMode: false,
@@ -150,36 +185,7 @@ export function createInitialState(nowIso = new Date().toISOString()) {
   };
 }
 
-/**
- * Compresses or truncates a job description safely per §15.
- */
-export function prepareJobDescriptionForStorage(rawText, isSavedOrApplied) {
-  const text = String(rawText || '');
-  if (!text) return { compressed: '', truncated: false, byteLength: 0 };
-
-  let working = text;
-  let truncated = false;
-
-  if (!isSavedOrApplied && working.length > MAX_UNSAVED_JD_BYTES) {
-    working = working.slice(0, MAX_UNSAVED_JD_BYTES);
-    truncated = true;
-  }
-
-  return {
-    compressed: LZString.compressToUTF16(working),
-    truncated,
-    byteLength: working.length
-  };
-}
-
-export function readJobDescription(job) {
-  if (!job) return '';
-  if (job.jobDescriptionCompressed) {
-    const decompressed = LZString.decompressFromUTF16(job.jobDescriptionCompressed);
-    if (decompressed !== null && decompressed !== undefined) return decompressed;
-  }
-  return job.jobDescription || '';
-}
+// JD compression helpers imported from ./jdCompression.js
 
 /**
  * Prunes orphaned unsaved job descriptions older than 30 days.
@@ -383,23 +389,40 @@ export function migrateLegacyExportInto2027(legacySnapshot, currentState) {
   return next;
 }
 
-export function loadState2027(storage = window.localStorage) {
+export function loadState2027WithReport(storage = window.localStorage) {
   try {
     const raw = storage.getItem(STORAGE_KEY_2027);
-    if (!raw) return createInitialState();
+    if (!raw) {
+      return { ok: true, state: createInitialState(), warning: null };
+    }
     const parsed = JSON.parse(raw);
-    const base = createInitialState();
+    const migrated = migrateStateToLatest(parsed, createInitialState);
+    if (!migrated.ok) {
+      return {
+        ok: false,
+        state: createInitialState(),
+        warning: migrated.error,
+        code: migrated.code
+      };
+    }
     return {
-      ...base,
-      ...parsed,
-      meta: { ...base.meta, ...(parsed.meta || {}) },
-      settings: { ...base.settings, ...(parsed.settings || {}) },
-      weeklyTargets: { ...base.weeklyTargets, ...(parsed.weeklyTargets || {}) },
-      preparation: { ...base.preparation, ...(parsed.preparation || {}) }
+      ok: true,
+      state: migrated.state,
+      warning: null,
+      migratedFrom: migrated.migratedFrom
     };
-  } catch {
-    return createInitialState();
+  } catch (err) {
+    return {
+      ok: false,
+      state: createInitialState(),
+      warning: `Stored browser state could not be parsed (${err?.message || 'corrupted JSON'}). Loaded clean defaults without overwriting storage.`,
+      code: 'CORRUPTED_STORAGE'
+    };
   }
+}
+
+export function loadState2027(storage = window.localStorage) {
+  return loadState2027WithReport(storage).state;
 }
 
 export function saveState2027(state, storage = window.localStorage) {
@@ -430,12 +453,21 @@ export function daysUntilTarget(targetIso = TARGET_DATE_ISO, now = new Date()) {
   return Math.ceil((target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
 }
 
+export function formatLocalIsoDate(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function getStartOfCurrentWeekIso(now = new Date()) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const day = d.getDay(); // 0=Sun..6=Sat
   const diffToMon = (day + 6) % 7;
   d.setDate(d.getDate() - diffToMon);
-  return d.toISOString().slice(0, 10);
+  return formatLocalIsoDate(d);
 }
 
 export function shouldShowWelcomeBack(lastVisitedAtIso, now = new Date()) {
@@ -445,68 +477,57 @@ export function shouldShowWelcomeBack(lastVisitedAtIso, now = new Date()) {
   return now.getTime() - last.getTime() > 48 * 60 * 60 * 1000;
 }
 
-export function shouldShowExportReminder(meta, now = new Date()) {
+export function shouldShowExportReminder(meta, now = new Date(), userPreferences = null) {
   if (!meta) return false;
+  const hoursThreshold = Number(userPreferences?.backupReminderHours) || 48;
+  const mutationThreshold = Number(userPreferences?.backupReminderMutationThreshold) || 10;
+  const mutations = Number(meta.mutationsSinceLastExport) || 0;
+  const snoozedAtMutations = Number(meta.exportSnoozedAtMutationCount) || 0;
+
   if (meta.exportBannerDismissedAt) {
     const dismissed = new Date(meta.exportBannerDismissedAt);
-    if (!Number.isNaN(dismissed.getTime()) && now.getTime() - dismissed.getTime() < 24 * 60 * 60 * 1000) {
+    const within24h = !Number.isNaN(dismissed.getTime()) && now.getTime() - dismissed.getTime() < 24 * 60 * 60 * 1000;
+    if (within24h && mutations - snoozedAtMutations < mutationThreshold) {
       return false;
     }
   }
+
   if (!meta.lastExportAt) return true;
+  if (mutations >= mutationThreshold) return true;
+
   const last = new Date(meta.lastExportAt);
   if (Number.isNaN(last.getTime())) return true;
-  return now.getTime() - last.getTime() > 7 * 24 * 60 * 60 * 1000;
+  return now.getTime() - last.getTime() > hoursThreshold * 60 * 60 * 1000;
 }
 
-export function mergeFeedDatasetIntoState(state, feedData = jobsFeed) {
-  const rawFeedJobs = Array.isArray(feedData?.jobs) ? feedData.jobs : [];
-  const settings = state.settings || {};
-
-  const normalizedFeedJobs = rawFeedJobs.map((job) => {
-    const rawJd = job.jobDescription || readJobDescription(job);
-    const storedJd = prepareJobDescriptionForStorage(rawJd, false);
-    const ev = evaluateGate2Eligibility(rawJd, settings);
-    const copy = { ...job };
-    delete copy.jobDescription;
-    return {
-      ...copy,
-      jobDescriptionCompressed: storedJd.compressed,
-      jdTruncated: storedJd.truncated,
-      eligibilityResult: ev.result,
-      eligibilityExplanation: ev.explanation,
-      matchedJdText: ev.matchedText,
-      eligibilityRuleApplied: ev.ruleApplied,
-      conflictingText: ev.conflictingText,
-      missingUserInfo: ev.missingUserInfo,
-      humanConfirmations: ev.humanConfirmations,
-      joiningAfterGraduation: ev.joiningAfterGraduation
-    };
-  });
-
-  const existingJobs = state.jobs || [];
-  const merged = deduplicateJobs([...existingJobs, ...normalizedFeedJobs]);
-  return {
-    ...state,
-    meta: {
-      ...state.meta,
-      lastJobRefreshAt: feedData?.lastSuccessfulRefresh || state.meta?.lastJobRefreshAt || null,
-      lastLoadedFeedAt: new Date().toISOString()
-    },
-    jobs: merged
-  };
+export function mergeFeedDatasetIntoState(state, feedData = { jobs: [] }, sourceHealthData = null, options = {}) {
+  return mergeFeedSnapshotIntoState(state, feedData, sourceHealthData, options).nextState;
 }
 
 export function reevaluateAllGate2Jobs(jobs = [], settings = {}) {
   return jobs.map((job) => {
     const jd = readJobDescription(job);
-    const ev = evaluateGate2Eligibility(jd, settings);
+    const ev = classifyJobEligibility(
+      {
+        title: job.title,
+        description: jd,
+        location: job.location,
+        employmentType: job.employmentType
+      },
+      settings
+    );
+    const locInfo = classifyLocationPriority(job.location);
     return {
       ...job,
-      eligibilityResult: ev.result,
+      location: locInfo.normalizedLocation,
+      locationPriorityRank: locInfo.priorityRank,
+      eligibilityResult: ev.label,
+      eligibilityDisplayLabel: ev.displayLabel,
       eligibilityExplanation: ev.explanation,
+      eligibilityReasonCodes: ev.reasonCodes,
+      eligibilityEvidence: ev.evidence,
       matchedJdText: ev.matchedText,
-      eligibilityRuleApplied: ev.ruleApplied,
+      eligibilityRuleApplied: ev.reasonCodes[0] || null,
       conflictingText: ev.conflictingText,
       missingUserInfo: ev.missingUserInfo,
       humanConfirmations: ev.humanConfirmations,

@@ -1,3 +1,5 @@
+> **Note (2026-12-05):** This file documents an earlier legacy prototype (`placementOS.v2`). For the current **Placement OS 2027** implementation, setup, environment variables, tests, deployment, and limitations, see [README.md](./README.md) and [docs/implementation/RELEASE_VERIFICATION_REPORT.md](./docs/implementation/RELEASE_VERIFICATION_REPORT.md).
+
 # Placement Execution OS
 
 A lightweight, client-side dashboard to plan, track, and execute placement roadmaps, applications, hackathons, certifications, projects, and daily routines. Designed as an offline-first single-page app that runs directly in the browser using localStorage and a seed dataset with a **cutting-edge, modern UI**.

@@ -1,54 +1,192 @@
 {
-  "source_policy": "Use exact URLs extracted from the existing application or supplied and checked by the user. Do not invent URLs.",
+  "source_policy": "Use exact URLs extracted from the existing application or PRD §7.8 / user confirmation. Do not fabricate playlist IDs and never mark unverified links as verified.",
   "resources": [
     {
       "name": "NeetCode",
       "category": "DSA",
+      "language": "Python",
+      "free_status": "Free",
       "url": "https://www.youtube.com/playlist?list=PLot-Xpkr5KC7ycmmNDS_n6GvESkf9G6He",
       "verified": false,
-      "verification_note": "Extracted from src/data/seed.js (150 problem URLs also in src/data/neetcode150.js); live reachability check pending."
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from src/data/seed.js (150 problem URLs in src/data/neetcode150.js); live reachability check pending."
     },
     {
       "name": "Striver A2Z",
       "category": "DSA",
+      "language": "Multi-language",
+      "free_status": "Free",
       "url": "https://takeuforward.org/strivers-a2z-dsa-course/strivers-a2z-dsa-course-sheet-2",
       "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
       "verification_note": "Extracted from src/data/dsaMasterPlan.js; live reachability check pending."
+    },
+    {
+      "name": "CodeWithHarry Python",
+      "category": "Python fundamentals",
+      "language": "Python",
+      "free_status": "Free",
+      "url": "https://www.youtube.com/playlist?list=PLu0W_9lII9agICnT8t4iYVSZ3eykIAOME",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from src/data/dsaMasterPlan.js (100 Days Python / beginner Python playlist); live reachability check pending."
+    },
+    {
+      "name": "Neso Academy C Programming",
+      "category": "C fundamentals",
+      "language": "C",
+      "free_status": "Free",
+      "url": "https://www.youtube.com/playlist?list=PLBlnK6fEyqRggZZgYpPMUxdY1CYkZtARR",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8 learning resource catalogue; live reachability check pending."
+    },
+    {
+      "name": "Neso Academy C Portal",
+      "category": "C fundamentals",
+      "language": "C",
+      "free_status": "Free",
+      "url": "https://www.nesoacademy.org/pl/02-c-programming",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
+    },
+    {
+      "name": "Neso Academy Data Structures (C)",
+      "category": "DSA",
+      "language": "C",
+      "free_status": "Free",
+      "url": "https://www.youtube.com/playlist?list=PLBlnK6fEyqRhX6r2uhhlubuF5QextdCSM",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
+    },
+    {
+      "name": "Python LeetCode Practice Playlist",
+      "category": "DSA",
+      "language": "Python",
+      "free_status": "Unknown",
+      "url": null,
+      "verified": false,
+      "verification_status": "link_pending",
+      "last_checked_at": null,
+      "verification_note": "Resource gap flagged per PRD §7.7/§7.8: verify creator and Python problem walkthrough coverage before adding."
+    },
+    {
+      "name": "C LeetCode Practice Playlist",
+      "category": "DSA",
+      "language": "C",
+      "free_status": "Unknown",
+      "url": null,
+      "verified": false,
+      "verification_status": "link_pending",
+      "last_checked_at": null,
+      "verification_note": "Resource gap flagged per PRD §7.7/§7.8: do not substitute a C++ playlist for C without explicit labelling."
     },
     {
       "name": "LeetCode SQL 50",
       "category": "SQL",
+      "language": "SQL",
+      "free_status": "Free",
       "url": null,
       "verified": false,
+      "verification_status": "link_pending",
+      "last_checked_at": null,
       "verification_note": "Not present in existing repository; link_pending user confirmation."
     },
     {
       "name": "DataLemur",
       "category": "SQL",
+      "language": "SQL",
+      "free_status": "Freemium",
       "url": null,
       "verified": false,
+      "verification_status": "link_pending",
+      "last_checked_at": null,
       "verification_note": "Not present in existing repository; link_pending user confirmation."
     },
     {
       "name": "StatQuest",
-      "category": "ML",
+      "category": "Applied ML",
+      "language": "Conceptual / Python",
+      "free_status": "Free",
       "url": "https://www.youtube.com/playlist?list=PLblh5JKOoLUICTaGLRoHQDuF_7q2GfuJF",
       "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
       "verification_note": "Extracted from src/data/mlResources.js; live reachability check pending."
     },
     {
       "name": "Kaggle Learn",
-      "category": "Data",
+      "category": "Data Engineering",
+      "language": "Python",
+      "free_status": "Free",
       "url": "https://www.kaggle.com/learn/intro-to-machine-learning",
       "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
       "verification_note": "Extracted from src/data/mlResources.js; live reachability check pending."
     },
     {
+      "name": "Gaurav Sen System Design",
+      "category": "System Design fundamentals",
+      "language": "Conceptual",
+      "free_status": "Free",
+      "url": "https://www.youtube.com/playlist?list=PLMCXHnjXnTnvo6alSjVkgxV-VH6EPyvoX",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
+    },
+    {
       "name": "System Design Primer",
-      "category": "System Design",
+      "category": "Backend & APIs",
+      "language": "Conceptual",
+      "free_status": "Free",
       "url": null,
       "verified": false,
+      "verification_status": "link_pending",
+      "last_checked_at": null,
       "verification_note": "Not present in existing repository; link_pending user confirmation."
+    },
+    {
+      "name": "Docker Getting Started",
+      "category": "DevOps fundamentals",
+      "language": "CLI / YAML",
+      "free_status": "Free",
+      "url": "https://docs.docker.com/get-started/",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
+    },
+    {
+      "name": "GitHub Actions Docs",
+      "category": "DevOps fundamentals",
+      "language": "YAML",
+      "free_status": "Free",
+      "url": "https://docs.github.com/en/actions",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
+    },
+    {
+      "name": "AWS Skill Builder",
+      "category": "Cloud fundamentals",
+      "language": "Cloud",
+      "free_status": "Freemium",
+      "url": "https://skillbuilder.aws/",
+      "verified": false,
+      "verification_status": "unverified",
+      "last_checked_at": null,
+      "verification_note": "Extracted from PRD §7.8; live reachability check pending."
     }
   ]
 }
