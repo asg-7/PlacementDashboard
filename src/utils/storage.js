@@ -5,6 +5,7 @@ import { classifyJobEligibility } from '../domain/jobClassifier.js';
 import { classifyLocationPriority } from '../domain/jobParser.js';
 import { mergeFeedSnapshotIntoState } from '../domain/jobRefresh.js';
 import { DEFAULT_POST_MVP_IDEAS } from '../domain/projectsAndCredentials.js';
+import { SEED_LEARNING_RESOURCES } from '../data/learningResources.js';
 import {
   SCHEMA_VERSION,
   createCompany,
@@ -171,6 +172,10 @@ export function createInitialState(nowIso = new Date().toISOString()) {
     postMvpIdeas: DEFAULT_POST_MVP_IDEAS.map((x) => ({ ...x })),
     credentials: [],
     refreshRuns: [],
+    platformConnections: [],
+    platformSubmissions: [],
+    learningResources: SEED_LEARNING_RESOURCES.map((r) => ({ ...r, verification: { ...r.verification }, evidence: [...(r.evidence || [])] })),
+    resourceProgress: [],
     outreach: [],
     preparation: {
       minimumDayMode: false,

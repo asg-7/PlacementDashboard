@@ -41,7 +41,7 @@ export const PPO_EVIDENCE_LABELS = new Set([
   'No PPO pathway'
 ]);
 
-export const DSA_SOLVE_TYPES = new Set(['independent', 'hint_used', 'viewed_solution']);
+export const DSA_SOLVE_TYPES = new Set(['independent', 'hint_used', 'viewed_solution', 'imported_unconfirmed']);
 
 export const DSA_MASTERY_STATES = new Set([
   'not_started',
@@ -270,6 +270,30 @@ export function validateEntity(entityType, record, refs = {}) {
       }
       break;
     }
+    case 'PlatformConnection': {
+      if (!record.id) errors.push('PlatformConnection: id is required');
+      if (!String(record.provider || '').trim()) errors.push('PlatformConnection: provider is required');
+      break;
+    }
+    case 'PlatformSubmission': {
+      if (!record.id) errors.push('PlatformSubmission: id is required');
+      if (!String(record.provider || '').trim()) errors.push('PlatformSubmission: provider is required');
+      if (!String(record.title || '').trim()) errors.push('PlatformSubmission: title is required');
+      if (!isValidHttpUrl(record.sourceUrl)) errors.push('PlatformSubmission: invalid sourceUrl');
+      break;
+    }
+    case 'LearningResource': {
+      if (!record.id) errors.push('LearningResource: id is required');
+      if (!String(record.title || '').trim()) errors.push('LearningResource: title is required');
+      if (!isValidHttpUrl(record.url)) errors.push('LearningResource: invalid url');
+      if (!isValidHttpUrl(record.fallbackSearchUrl)) errors.push('LearningResource: invalid fallbackSearchUrl');
+      break;
+    }
+    case 'ResourceProgress': {
+      if (!record.id) errors.push('ResourceProgress: id is required');
+      if (!record.resourceId) errors.push('ResourceProgress: resourceId is required');
+      break;
+    }
     default:
       errors.push(`Unknown entity type "${entityType}"`);
   }
@@ -329,7 +353,11 @@ export function validateStateIntegrity(state) {
     ['Project', state.projects || [], (p) => p?.id],
     ['ProjectMilestone', state.projectMilestones || [], (m) => m?.id],
     ['Credential', state.credentials || [], (c) => c?.id],
-    ['RefreshRun', state.refreshRuns || [], (r) => r?.id]
+    ['RefreshRun', state.refreshRuns || [], (r) => r?.id],
+    ['PlatformConnection', state.platformConnections || [], (p) => p?.id],
+    ['PlatformSubmission', state.platformSubmissions || [], (s) => s?.id],
+    ['LearningResource', state.learningResources || [], (r) => r?.id],
+    ['ResourceProgress', state.resourceProgress || [], (rp) => rp?.id]
   ];
 
   for (const [type, list, getId] of collectionChecks) {

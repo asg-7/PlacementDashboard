@@ -6,7 +6,7 @@ import {
 } from './canonicalModel.js';
 import { classifyJobEligibility } from './jobClassifier.js';
 import { classifyLocationPriority } from './jobParser.js';
-import { findDuplicateMatch } from './jobDeduplication.js';
+import { findDuplicateMatch, pickPreferredApplyUrl } from './jobDeduplication.js';
 import { prepareJobDescriptionForStorage, readJobDescription } from '../utils/jdCompression.js';
 
 export const ACTIVE_LIFECYCLE_STATUSES = [
@@ -90,7 +90,7 @@ function normalizeIncomingFeedJob(rawJob, settings, nowIso) {
 function mergeSources(existingSources = [], incomingSources = [], canonicalId) {
   const byKey = new Map();
   for (const s of [...existingSources, ...incomingSources]) {
-    const key = `${s.sourceType}|${s.atsProvider}|${s.externalJobId || s.requisitionId || s.sourceUrl}`;
+    const key = `${s.provider || s.atsProvider || ''}|${s.sourceType}|${s.externalJobId || s.requisitionId || s.sourceUrl}`;
     const prev = byKey.get(key);
     byKey.set(
       key,
@@ -227,13 +227,15 @@ export function mergeFeedSnapshotIntoState(state, feedData = {}, sourceHealthDat
 
     const nextStoredJd = prepareJobDescriptionForStorage(incomingJd || existingJd, isSavedOrApplied);
 
+    const mergedSources = mergeSources(existing.sources || [], inc.sources || [], cid);
+    const preferredApplyUrl = pickPreferredApplyUrl(existing, inc, mergedSources);
     const idx = workingJobs.indexOf(existing);
     workingJobs[idx] = {
       ...existing,
       // External / source-owned fields updated
       company: inc.company || existing.company,
       title: inc.title || existing.title,
-      officialApplicationUrl: inc.officialApplicationUrl || existing.officialApplicationUrl,
+      officialApplicationUrl: preferredApplyUrl,
       canonicalJobUrl: inc.canonicalJobUrl || existing.canonicalJobUrl,
       location: inc.location || existing.location,
       locationPriorityRank: inc.locationPriorityRank ?? existing.locationPriorityRank,
@@ -252,7 +254,7 @@ export function mergeFeedSnapshotIntoState(state, feedData = {}, sourceHealthDat
       last_confirmed_active_date: nowIso,
       closedAt: null,
       activeStatus,
-      sources: mergeSources(existing.sources || [], inc.sources || [], cid),
+      sources: mergedSources,
       eligibilityResult: inc.eligibilityResult,
       eligibilityDisplayLabel: inc.eligibilityDisplayLabel,
       eligibilityExplanation: inc.eligibilityExplanation,

@@ -5,6 +5,30 @@ import {
   createStableId
 } from './canonicalModel.js';
 
+export const PROJECT_DECISIONS = ['unreviewed', 'finish', 'polish', 'merge', 'archive', 'hold', 'done'];
+
+export const ASG7_GITHUB_REPOS_SNAPSHOT = [
+  { name: 'PlacementDashboard', githubFullName: 'asg-7/PlacementDashboard', primaryLanguage: 'JavaScript', createdAt: '2026-06-02', lastPushAt: '2026-12-04', sizeKb: 1024, commitCount: 23, liveUrl: 'https://placement-dashboard-lyart.vercel.app', tier: 1, decision: 'finish', decisionReason: 'Tier 1 suggested: active, deployed, 23 commits, demonstrates full-stack React/testing.', priorityGroup: 'first', targetRoleAlignment: ['Software Engineering', 'Full-Stack'], learningSubjects: ['Web Development', 'Backend & APIs'], hasAuditedFiles: true },
+  { name: 'grocery-intelligence', githubFullName: 'asg-7/grocery-intelligence', primaryLanguage: 'TypeScript', createdAt: '2026-05-12', lastPushAt: '2026-05-16', sizeKb: 256, liveUrl: 'https://grocery-intelligence-zeta.vercel.app', tier: 1, decision: 'finish', decisionReason: 'Tier 1 suggested: deployed TypeScript/Next.js app + extension folder; strong modern web stack signal.', priorityGroup: 'first', targetRoleAlignment: ['Software Engineering', 'Data Analytics'], learningSubjects: ['Web Development', 'Backend & APIs'], hasConfidentialDataWarning: true },
+  { name: 'resumeiq', githubFullName: 'asg-7/resumeiq', primaryLanguage: 'Python', createdAt: '2026-05-26', lastPushAt: '2026-06-02', sizeKb: 2048, liveUrl: 'https://resumeiq-puce.vercel.app', tier: 1, decision: 'finish', decisionReason: 'Tier 1 suggested: deployed, directly relevant to placements; finish & document limitations.', priorityGroup: 'first', targetRoleAlignment: ['Backend Development', 'Applied Machine Learning'], learningSubjects: ['Python fundamentals', 'Backend & APIs'] },
+  { name: 'Machine-Failure-Prediction-Uptime-Analytics-System', githubFullName: 'asg-7/Machine-Failure-Prediction-Uptime-Analytics-System', primaryLanguage: 'Python', createdAt: '2026-04-22', lastPushAt: '2026-05-06', sizeKb: 488, tier: 1, decision: 'finish', decisionReason: 'Tier 1 suggested: clear RUL estimation & failure classification ML story; needs README, metrics & demo.', priorityGroup: 'first', targetRoleAlignment: ['Data Analytics', 'Applied Machine Learning'], learningSubjects: ['Applied ML', 'AI/ML Engineering'] },
+  { name: 'ev-battery-major-project', githubFullName: 'asg-7/ev-battery-major-project', primaryLanguage: 'Python', createdAt: '2026-09-03', lastPushAt: '2026-09-03', sizeKb: 263168, tier: 2, decision: 'polish', decisionReason: 'Tier 2 suggested: major project, but ~257 MB indicates committed data/binaries; clean repo & consider merging EV_Battery_Health.', priorityGroup: 'second', targetRoleAlignment: ['Applied Machine Learning'], learningSubjects: ['Applied ML'] },
+  { name: 'Machine-Delay-Breakdown-System-TSDPL', githubFullName: 'asg-7/Machine-Delay-Breakdown-System-TSDPL', primaryLanguage: 'JavaScript', createdAt: '2026-05-20', lastPushAt: '2026-06-10', sizeKb: 2048, liveUrl: 'https://machine-delay-breakdown-system-tsdp.vercel.app', tier: 2, decision: 'polish', decisionReason: 'Tier 2 suggested: industrial analytics; requires TSDPL confidentiality & permission check before showcasing.', priorityGroup: 'second', hasConfidentialDataWarning: true, targetRoleAlignment: ['Data Engineering', 'Backend Development'], learningSubjects: ['Data Engineering'] },
+  { name: 'Onepager_Dashboard_TSDPL', githubFullName: 'asg-7/Onepager_Dashboard_TSDPL', primaryLanguage: 'HTML', createdAt: '2026-05-06', lastPushAt: '2026-05-18', sizeKb: 787, tier: 2, decision: 'polish', decisionReason: 'Tier 2 suggested: TSDPL reporting dashboard; requires confidentiality & permission check.', priorityGroup: 'second', hasConfidentialDataWarning: true, targetRoleAlignment: ['Data Analytics'], learningSubjects: ['Data Analytics & BI'] },
+  { name: 'PujoAtlas', githubFullName: 'asg-7/PujoAtlas', primaryLanguage: 'JavaScript', createdAt: '2026-10-01', lastPushAt: '2026-10-09', sizeKb: 1229, liveUrl: 'https://asg-7.github.io/PujoAtlas', tier: 2, decision: 'polish', decisionReason: 'Tier 2 suggested: deployed & recent; needs description & README.', priorityGroup: 'second', hasConfidentialDataWarning: true, targetRoleAlignment: ['Software Engineering'], learningSubjects: ['Web Development'] },
+  { name: 'SLIT_CTL-Management-Dashboard-', githubFullName: 'asg-7/SLIT_CTL-Management-Dashboard-', primaryLanguage: 'HTML', createdAt: '2026-06-24', lastPushAt: '2026-06-24', sizeKb: 39936, tier: 2, decision: 'polish', decisionReason: 'Tier 2 suggested: ~39 MB suggests committed data; clean & sanitize before showcasing.', priorityGroup: 'second', hasConfidentialDataWarning: true, targetRoleAlignment: ['Data Analytics'], learningSubjects: ['Data Analytics & BI'] },
+  { name: 'EV_Battery_Health', githubFullName: 'asg-7/EV_Battery_Health', primaryLanguage: 'Python', createdAt: '2026-06-02', lastPushAt: '2026-06-02', sizeKb: 46, tier: 3, decision: 'merge', decisionReason: 'Tier 3 suggested: probable precursor to ev-battery-major-project.', priorityGroup: 'lower', learningSubjects: ['Applied ML'] },
+  { name: 'TradingBot', githubFullName: 'asg-7/TradingBot', primaryLanguage: 'Python', createdAt: '2026-07-03', lastPushAt: '2026-07-03', sizeKb: 59, tier: 3, decision: 'hold', decisionReason: 'Tier 3 suggested: Hold & verify zero API keys/broker credentials in git history.', priorityGroup: 'lower', hasConfidentialDataWarning: true, learningSubjects: ['Python fundamentals'] },
+  { name: 'neetcode-submissions', githubFullName: 'asg-7/neetcode-submissions', primaryLanguage: '', createdAt: '2026-06-02', lastPushAt: '2026-06-02', sizeKb: 1, tier: 3, decision: 'hold', decisionReason: 'Infrastructure repo for NeetCode GitHub Sync (DSA import).', priorityGroup: 'lower', learningSubjects: ['DSA'] },
+  { name: 'asg-7', githubFullName: 'asg-7/asg-7', primaryLanguage: '', createdAt: '2025-05-14', lastPushAt: '2026-05-13', sizeKb: 23, tier: 3, decision: 'polish', decisionReason: 'GitHub profile README repo; point to Tier 1 projects.', priorityGroup: 'lower' },
+  { name: 'kissan-ai', githubFullName: 'asg-7/kissan-ai', primaryLanguage: 'HTML', createdAt: '2026-03-26', lastPushAt: '2026-03-26', sizeKb: 47, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: early experiment; keep for history unless extended.', priorityGroup: 'lower' },
+  { name: 'swe_project', githubFullName: 'asg-7/swe_project', primaryLanguage: 'HTML', createdAt: '2026-04-04', lastPushAt: '2026-04-04', sizeKb: 2048, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: coursework repo.', priorityGroup: 'lower' },
+  { name: 'AD-LAB-EXPERIMENTS-', githubFullName: 'asg-7/AD-LAB-EXPERIMENTS-', primaryLanguage: '', createdAt: '2025-12-04', lastPushAt: '2025-12-04', sizeKb: 4812, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: lab experiments repo.', priorityGroup: 'lower' },
+  { name: 'salaryprediction', githubFullName: 'asg-7/salaryprediction', primaryLanguage: 'Jupyter Notebook', createdAt: '2025-09-10', lastPushAt: '2025-09-10', sizeKb: 11, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: early notebook experiment.', priorityGroup: 'lower' },
+  { name: 'taskmanagerappv1', githubFullName: 'asg-7/taskmanagerappv1', primaryLanguage: '', createdAt: '2026-03-12', lastPushAt: '2026-03-12', sizeKb: 0, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: 0 KB empty repo.', priorityGroup: 'lower' },
+  { name: 'calculator-in-html', githubFullName: 'asg-7/calculator-in-html', primaryLanguage: 'HTML', createdAt: '2025-05-22', lastPushAt: '2025-05-22', sizeKb: 2, tier: 3, decision: 'archive', decisionReason: 'Tier 3 suggested: early HTML exercise.', priorityGroup: 'lower' }
+];
+
 export const PROJECT_STATUSES = [
   'Audit',
   'Scope',
@@ -158,34 +182,34 @@ export const SEED_PROJECTS_SPEC = [
 
 export const DEFAULT_POST_MVP_IDEAS = [
   {
-    id: 'postmvp-data-pipeline-anomaly',
-    name: 'Data Pipeline / Log Anomaly Monitor',
+    id: 'postmvp-messy-data-lakehouse',
+    name: 'Messy Public-Data Medallion Lakehouse (Bronze -> Silver -> Gold + Quality Checks)',
     kind: 'role_aligned_idea',
-    targetUsers: 'Data Engineering & SRE teams monitoring ETL batch health',
-    problemStatement: 'Detect silent schema drift, null spikes, and pipeline latency regressions early before downstream BI dashboards break.',
+    targetUsers: 'Data engineering hiring teams & analysts handling dirty CSV/JSON/CDC feeds',
+    problemStatement: 'Real-world public health / census feeds ship with schema drift, corrupted encodings, and nested JSON — build a local Bronze->Silver->Gold pipeline (Postgres/DuckDB/dbt/CDC) with deterministic validation & failure benchmarks.',
     status: 'post_mvp_backlog',
     isBlockedPlaceholder: false,
     interviewCount: 0,
     pilotTesterCount: 0,
     competitorsDocumented: false,
     hasProblemBrief: false,
-    validationEvidence: 'Unvalidated post-MVP idea aligned with Data Engineering roles.',
-    gatingCriteria: 'Keep outside 7-day MVP placement execution until existing top projects are Portfolio ready.'
+    validationEvidence: 'Sourced from r/dataengineering discussions on real production pipeline resilience vs generic tutorial scripts.',
+    gatingCriteria: 'Keep outside 7-day MVP placement execution until existing GitHub projects reach Portfolio ready.'
   },
   {
-    id: 'postmvp-resume-evidence-verifier',
-    name: 'Placement / Resume Evidence Verifier',
+    id: 'postmvp-git-ast-regression-mapper',
+    name: 'Git Diff + Pytest AST Bug-Trace Visualizer',
     kind: 'role_aligned_idea',
-    targetUsers: 'Final-year engineering candidates and mentors reviewing project bullets',
-    problemStatement: 'Map every resume claim directly to verifiable code commits, schemas, tests, and honest metrics without inflating impact.',
+    targetUsers: 'Python/backend developers debugging test regressions across commits',
+    problemStatement: 'Maps recent git diffs via Python AST parsing directly to failing pytest stack traces to isolate broken functions without LLM hallucination bloat.',
     status: 'post_mvp_backlog',
     isBlockedPlaceholder: false,
     interviewCount: 0,
     pilotTesterCount: 0,
     competitorsDocumented: false,
     hasProblemBrief: false,
-    validationEvidence: 'Unvalidated post-MVP idea aligned with Applied ML / Analytics roles.',
-    gatingCriteria: 'Validate with user feedback after core placement pipeline is steady.'
+    validationEvidence: 'Sourced from r/programming & r/SideProject developer micro-utility discussions (real daily developer friction, not a generic OpenCV/chatbot clone).',
+    gatingCriteria: 'Validate scope after existing priority projects (ResumeIQ, Grocery Intelligence, EV_Battery_Health, PujoAtlas) are Portfolio ready.'
   },
   {
     id: 'postmvp-labledger',
@@ -223,72 +247,86 @@ export const SEED_CREDENTIALS_SPEC = [
   {
     id: 'cred-coursera-shortlist',
     provider: 'Coursera',
-    name: 'Coursera Specialization (Verify active subscription & included courses)',
+    name: 'Coursera Specialization (Use existing paid subscription ONLY)',
     roleAlignment: 'Data Analytics / Applied ML / Backend',
-    costModel: 'conditional',
-    examCostNote: 'Candidate option only — subject to active user subscription and course inclusion; verify current billing before enrolling.',
+    costModel: 'subscription',
+    examCostNote: 'Covered only if included in user active Coursera subscription; Reddit (r/dataanalyst, r/programming) notes Coursera certs only help when paired with live portfolio projects.',
     eligibilityStatus: 'recheck_at_enrollment',
     enrollmentStatus: 'not_started',
     credentialUrl: 'https://www.coursera.org/courseraplus',
     verificationStatus: 'unverified',
     isHighSignal: true,
-    notes: 'Use existing subscription first; prioritize 1 role-aligned specialization paired with a real project.'
+    notes: 'Only paid platform allowed (user already holds subscription). Avoid standalone generic courses without project proof.'
+  },
+  {
+    id: 'cred-anthropic-academy',
+    provider: 'Anthropic Academy',
+    name: 'Anthropic MCP, Claude Code & Agentic Workflows (100% Unpaid / Free)',
+    roleAlignment: 'Applied AI Engineering / Backend Tooling',
+    costModel: 'conditional',
+    examCostNote: 'Free official courses & completion certificates on anthropic.skilljar.com / Claude Academy (zero card/subscription required; cited on Reddit r/ClaudeAI & r/learnmachinelearning).',
+    eligibilityStatus: 'recheck_at_enrollment',
+    enrollmentStatus: 'not_started',
+    credentialUrl: 'https://anthropic.skilljar.com',
+    verificationStatus: 'unverified',
+    isHighSignal: true,
+    notes: 'Verify free certificate availability directly at enrollment; prioritize MCP & Claude Code developer tracks.'
+  },
+  {
+    id: 'cred-kaggle-learn',
+    provider: 'Kaggle Learn',
+    name: 'Kaggle Learn Micro-Courses (Python, SQL, Pandas, Intro ML — Unpaid)',
+    roleAlignment: 'Data Analytics / Data Engineering / Applied ML',
+    costModel: 'conditional',
+    examCostNote: 'Unpaid hands-on courses with completion badges (Reddit r/dataanalyst recommends Kaggle Learn for quick practical SQL/Pandas syntax alongside real notebooks).',
+    eligibilityStatus: 'recheck_at_enrollment',
+    enrollmentStatus: 'not_started',
+    credentialUrl: 'https://www.kaggle.com/learn',
+    verificationStatus: 'unverified',
+    isHighSignal: true,
+    notes: 'Always free tier — zero paid upgrades needed.'
+  },
+  {
+    id: 'cred-ms-applied-skills',
+    provider: 'Microsoft',
+    name: 'Microsoft Applied Skills (Free Scenario Assessment Only)',
+    roleAlignment: 'Backend / Azure / Data Engineering',
+    costModel: 'conditional',
+    examCostNote: 'Task-based assessment advertised free on Microsoft Learn / AI Odyssey; verify assessment remains free before starting and skip paid role-based vendor exams.',
+    eligibilityStatus: 'recheck_at_enrollment',
+    enrollmentStatus: 'not_started',
+    credentialUrl: 'https://learn.microsoft.com/en-us/credentials/applied-skills',
+    verificationStatus: 'unverified',
+    isHighSignal: false,
+    notes: 'Take ONLY the free Applied Skills interactive assessments.'
   },
   {
     id: 'cred-ibm-skillsbuild',
     provider: 'IBM SkillsBuild',
-    name: 'IBM SkillsBuild Digital Credentials',
+    name: 'IBM SkillsBuild Digital Credentials (Free Tier Only)',
     roleAlignment: 'Data / Cloud / Core IT Fundamentals',
     costModel: 'conditional',
-    examCostNote: 'Selected digital credentials advertised without listed fee; verify specific badge audience & current terms before starting.',
+    examCostNote: 'Free digital credentials without listed fee; verify audience eligibility and skip any paid external Coursera/edX upsells.',
     eligibilityStatus: 'recheck_at_enrollment',
     enrollmentStatus: 'not_started',
     credentialUrl: 'https://skillsbuild.org/digital-credentials',
     verificationStatus: 'unverified',
     isHighSignal: false,
-    notes: 'Select only high-relevance credentials; do not collect generic badges.'
-  },
-  {
-    id: 'cred-gcp-student',
-    provider: 'Google Cloud',
-    name: 'Google Cloud Student Resources / Certificates',
-    roleAlignment: 'Data Analytics / Data Engineering / Cloud',
-    costModel: 'conditional',
-    examCostNote: 'May require paid subscription unless covered by eligible institution/Career Launchpad; proctored exams may be separately paid. Recheck current fees.',
-    eligibilityStatus: 'recheck_at_enrollment',
-    enrollmentStatus: 'not_started',
-    credentialUrl: 'https://cloud.google.com/learn/certificates',
-    verificationStatus: 'unverified',
-    isHighSignal: true,
-    notes: 'Check whether KIIT / Career Launchpad provides no-cost access before paying.'
-  },
-  {
-    id: 'cred-ms-applied-skills',
-    provider: 'Microsoft',
-    name: 'Microsoft Applied Skills',
-    roleAlignment: 'Backend / Azure / Data Engineering',
-    costModel: 'conditional',
-    examCostNote: 'Task-based assessment may be free on specific programmes; verify exact credential terms at enrollment.',
-    eligibilityStatus: 'recheck_at_enrollment',
-    enrollmentStatus: 'not_started',
-    credentialUrl: 'https://learn.microsoft.com/en-us/credentials/applied-skills',
-    verificationStatus: 'unverified',
-    isHighSignal: true,
-    notes: 'Hands-on scenario assessment; strong complement to Azure/backend project work.'
+    notes: 'Reddit consensus: skip badge collecting; complete at most 1–2 fundamentals if needed.'
   },
   {
     id: 'cred-aws-educate',
     provider: 'AWS',
-    name: 'AWS Educate / Skill Builder Training Badges',
+    name: 'AWS Educate / Skill Builder (Free Tier Only — Skip Paid Exams)',
     roleAlignment: 'Cloud / DevOps / Backend',
     costModel: 'conditional',
-    examCostNote: 'Some training badges are free; Skill Builder subscriptions and AWS certification exams are separately paid. Recheck current India fees.',
+    examCostNote: 'Use free Skill Builder courses & AWS Educate foundational badges ONLY. Paid Skill Builder subscriptions and AWS certification exams are excluded per user budget rule.',
     eligibilityStatus: 'recheck_at_enrollment',
     enrollmentStatus: 'not_started',
     credentialUrl: 'https://skillbuilder.aws/',
     verificationStatus: 'unverified',
     isHighSignal: false,
-    notes: 'Distinguish free learning badges from paid vendor proctored certifications.'
+    notes: 'Reddit r/programming notes cloud knowledge + live deployed project > unpaid entry badges.'
   }
 ];
 
@@ -466,4 +504,193 @@ export function markCredentialVerificationInDraft(draft, credentialId, { verific
     cred.notes = cred.notes ? `${cred.notes}\n${notes}` : notes;
   }
   return cred;
+}
+
+export function evaluateProjectDecisionScore(project = {}) {
+  const hasFileEvidence = Boolean(project.hasAuditedFiles || project.lastAuditedAt || (project.commitCount && project.commitCount > 0));
+  if (!hasFileEvidence) {
+    return {
+      hasEnoughData: false,
+      score: null,
+      label: 'Not enough data',
+      reasons: ['Repository files have not been audited yet — inspect README, tests, and code before relying on a score.']
+    };
+  }
+  const reasons = [];
+  let score = 0;
+  if (project.liveUrl || project.demoUrl) {
+    score += 25;
+    reasons.push(`Deployed URL present (${project.liveUrl || project.demoUrl})`);
+  }
+  if (Number(project.commitCount) >= 10) {
+    score += 25;
+    reasons.push(`${project.commitCount} commits show sustained development`);
+  }
+  if (project.checklist?.readme || project.checklist?.reproducibleSetup) {
+    score += 15;
+    reasons.push('README/setup verified');
+  }
+  if (project.checklist?.tests) {
+    score += 15;
+    reasons.push('Automated tests verified');
+  }
+  if ((project.targetRoleAlignment || []).length > 0) {
+    score += 20;
+    reasons.push(`Role fit: ${(project.targetRoleAlignment || []).join(', ')}`);
+  }
+  if (project.hasConfidentialDataWarning && !project.privacyReviewed) {
+    reasons.push('Risk: confidential/secrets check pending');
+  }
+  if (Number(project.sizeKb) > 20000) {
+    reasons.push(`Risk: oversized repo (~${Math.round(Number(project.sizeKb) / 1024)} MB — check committed data/binaries)`);
+  }
+  return {
+    hasEnoughData: true,
+    score: Math.min(100, score),
+    label: `${Math.min(100, score)}/100`,
+    reasons
+  };
+}
+
+export async function fetchGithubReposForUser(
+  username = 'asg-7',
+  { fetchImpl = globalThis.fetch, etag = null } = {}
+) {
+  const cleanUser = String(username || 'asg-7').trim();
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (etag) headers['If-None-Match'] = etag;
+  try {
+    const resp = await fetchImpl(
+      `https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?per_page=100&sort=pushed`,
+      { headers }
+    );
+    if (resp.status === 304) {
+      return { ok: true, notModified: true, etag, repos: [] };
+    }
+    if (resp.status === 403 || resp.status === 429) {
+      return {
+        ok: false,
+        rateLimited: true,
+        error: 'GitHub public API rate limit reached (60 req/hr unauthenticated). Cached project data preserved; use Snapshot fallback or retry later.'
+      };
+    }
+    if (!resp.ok) {
+      return { ok: false, error: `GitHub API returned HTTP ${resp.status}.` };
+    }
+    const rawRepos = await resp.json();
+    const nextEtag = resp.headers?.get?.('etag') || etag;
+    const repos = (Array.isArray(rawRepos) ? rawRepos : [])
+      .filter((r) => !r.fork && !r.archived)
+      .map((r) => ({
+        source: 'github',
+        githubFullName: r.full_name,
+        name: r.name,
+        repoUrl: r.html_url,
+        liveUrl: r.homepage || '',
+        demoUrl: r.homepage || '',
+        description: r.description || '',
+        primaryLanguage: r.language || '',
+        createdAt: r.created_at ? r.created_at.slice(0, 10) : null,
+        lastPushAt: r.pushed_at ? r.pushed_at.slice(0, 10) : null,
+        sizeKb: Number(r.size) || 0,
+        visibility: r.private ? 'private' : 'public'
+      }));
+    return {
+      ok: true,
+      etag: nextEtag,
+      repos,
+      syncedAt: new Date().toISOString()
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Unable to reach GitHub public REST API.' };
+  }
+}
+
+export function mergeGithubReposInDraft(draft, incomingRepos = [], { nowIso = new Date().toISOString() } = {}) {
+  if (!draft) return { added: 0, updated: 0, results: [] };
+  if (!Array.isArray(draft.projects)) draft.projects = [];
+
+  const snapshotByName = new Map(
+    ASG7_GITHUB_REPOS_SNAPSHOT.map((s) => [s.name.toLowerCase(), s])
+  );
+
+  let added = 0;
+  let updated = 0;
+  const results = [];
+
+  for (const repo of incomingRepos || []) {
+    const fullLower = String(repo.githubFullName || '').toLowerCase();
+    const urlLower = String(repo.repoUrl || (fullLower ? `https://github.com/${repo.githubFullName}` : '')).toLowerCase();
+    const nameLower = String(repo.name || '').trim().toLowerCase();
+    const snap = snapshotByName.get(nameLower) || {};
+
+    const existing = draft.projects.find(
+      (p) =>
+        (fullLower && String(p.githubFullName || '').toLowerCase() === fullLower) ||
+        (urlLower && String(p.repoUrl || '').toLowerCase() === urlLower) ||
+        String(p.name || '').trim().toLowerCase() === nameLower
+    );
+
+    const repoUrl = repo.repoUrl || (repo.githubFullName ? `https://github.com/${repo.githubFullName}` : '');
+    const liveUrl = repo.liveUrl || repo.demoUrl || snap.liveUrl || '';
+    const sizeKb = repo.sizeKb ?? snap.sizeKb ?? null;
+
+    if (!existing) {
+      const created = createProject({
+        id: createStableId('proj', repo.githubFullName || repoUrl || repo.name),
+        source: 'github',
+        githubFullName: repo.githubFullName || `asg-7/${repo.name}`,
+        name: repo.name,
+        repoUrl,
+        demoUrl: liveUrl,
+        liveUrl,
+        description: repo.description || snap.decisionReason || '',
+        primaryLanguage: repo.primaryLanguage || snap.primaryLanguage || '',
+        techStack: repo.primaryLanguage ? [repo.primaryLanguage] : snap.primaryLanguage ? [snap.primaryLanguage] : [],
+        priorityGroup: snap.priorityGroup || 'second',
+        status: 'Audit',
+        tier: repo.tier ?? snap.tier ?? null,
+        decision: repo.decision || snap.decision || 'unreviewed',
+        decisionReason: repo.decisionReason || snap.decisionReason || '',
+        targetRoleAlignment: repo.targetRoleAlignment || snap.targetRoleAlignment || [],
+        learningSubjects: repo.learningSubjects || snap.learningSubjects || [],
+        hasConfidentialDataWarning: Boolean(repo.hasConfidentialDataWarning ?? snap.hasConfidentialDataWarning),
+        hasAuditedFiles: Boolean(repo.hasAuditedFiles ?? snap.hasAuditedFiles),
+        visibility: repo.visibility || 'public',
+        createdAt: repo.createdAt || snap.createdAt || null,
+        lastPushAt: repo.lastPushAt || snap.lastPushAt || null,
+        sizeKb,
+        commitCount: repo.commitCount ?? snap.commitCount ?? null,
+        lastSyncedAt: nowIso
+      });
+      draft.projects.push(created);
+      added += 1;
+      results.push({ name: created.name, action: 'added' });
+    } else {
+      // Idempotent additive update: update GitHub metadata ONLY; preserve user decision, status, notes, checklist
+      existing.source = existing.source || 'github';
+      existing.githubFullName = existing.githubFullName || repo.githubFullName || `asg-7/${repo.name}`;
+      if (repoUrl && !existing.repoUrl) existing.repoUrl = repoUrl;
+      if (liveUrl) {
+        existing.liveUrl = liveUrl;
+        if (!existing.demoUrl) existing.demoUrl = liveUrl;
+      }
+      if (repo.primaryLanguage) existing.primaryLanguage = repo.primaryLanguage;
+      if (repo.createdAt) existing.createdAt = repo.createdAt;
+      if (repo.lastPushAt) existing.lastPushAt = repo.lastPushAt;
+      if (sizeKb !== null) existing.sizeKb = sizeKb;
+      if (repo.commitCount !== undefined && repo.commitCount !== null) existing.commitCount = repo.commitCount;
+      if (!existing.tier && (repo.tier || snap.tier)) existing.tier = repo.tier || snap.tier;
+      if ((!existing.decision || existing.decision === 'unreviewed') && (repo.decision || snap.decision)) {
+        existing.decision = repo.decision || snap.decision;
+        existing.decisionReason = existing.decisionReason || repo.decisionReason || snap.decisionReason || '';
+      }
+      existing.visibility = repo.visibility || existing.visibility || 'public';
+      existing.lastSyncedAt = nowIso;
+      updated += 1;
+      results.push({ name: existing.name, action: 'updated' });
+    }
+  }
+
+  return { added, updated, results };
 }

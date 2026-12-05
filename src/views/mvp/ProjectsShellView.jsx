@@ -2,13 +2,18 @@ import { useMemo, useState } from 'react';
 import { EmptyState, PageHeader, StateBanner } from '../../components/shared/StatePatterns';
 import { createProject } from '../../domain/canonicalModel';
 import {
+  ASG7_GITHUB_REPOS_SNAPSHOT,
   DEFAULT_POST_MVP_IDEAS,
   PORTFOLIO_CHECKLIST_ITEMS,
+  PROJECT_DECISIONS,
   PROJECT_PRIORITY_GROUPS,
   PROJECT_STATUSES,
   evaluatePortfolioReadiness,
   evaluatePostMvpGate,
+  evaluateProjectDecisionScore,
+  fetchGithubReposForUser,
   markCredentialVerificationInDraft,
+  mergeGithubReposInDraft,
   mergeSeedCredentialsInDraft,
   mergeSeedProjectsInDraft,
   toggleProjectChecklistItemInDraft,
@@ -16,6 +21,8 @@ import {
   transitionProjectStatusInDraft,
   upsertProjectMilestoneInDraft
 } from '../../domain/projectsAndCredentials';
+import { upsertPlatformConnectionInDraft } from '../../domain/platformConnectors';
+import { LEARNING_SUBJECTS } from '../../domain/learningAndDsa';
 
 const ENROLLMENT_OPTIONS = [
   'not_started',
@@ -29,6 +36,13 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
   const [subTab, setSubTab] = useState('projects'); // projects | post_mvp | credentials
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [decisionFilter, setDecisionFilter] = useState('all');
+  const [languageFilter, setLanguageFilter] = useState('all');
+  const [deployedFilter, setDeployedFilter] = useState('all');
+  const [resumeFilter, setResumeFilter] = useState('all');
+  const [riskFilter, setRiskFilter] = useState('all');
+  const [syncingGithub, setSyncingGithub] = useState(false);
+  const [githubSyncResults, setGithubSyncResults] = useState(null);
   const [editingProject, setEditingProject] = useState(null);
   const [expandedProjectId, setExpandedProjectId] = useState(null);
   const [editingCred, setEditingCred] = useState(null);
@@ -44,13 +58,30 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
     [state?.postMvpIdeas]
   );
 
+  const availableLanguages = useMemo(() => {
+    const langs = new Set();
+    for (const p of projects) {
+      if (p.primaryLanguage) langs.add(p.primaryLanguage);
+    }
+    return [...langs].sort();
+  }, [projects]);
+
   const filteredProjects = useMemo(() => {
     return projects.filter((p) => {
       if (priorityFilter !== 'all' && p.priorityGroup !== priorityFilter) return false;
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (decisionFilter !== 'all' && (p.decision || 'unreviewed') !== decisionFilter) return false;
+      if (languageFilter !== 'all' && p.primaryLanguage !== languageFilter) return false;
+      if (deployedFilter === 'deployed' && !(p.liveUrl || p.demoUrl)) return false;
+      if (deployedFilter === 'not_deployed' && (p.liveUrl || p.demoUrl)) return false;
+      if (resumeFilter === 'resume_ready' && !p.resumeReady) return false;
+      if (riskFilter === 'risk' && !(p.hasConfidentialDataWarning || Number(p.sizeKb) > 20000)) return false;
       return true;
     });
-  }, [projects, priorityFilter, statusFilter]);
+  }, [projects, priorityFilter, statusFilter, decisionFilter, languageFilter, deployedFilter, resumeFilter, riskFilter]);
+
+  const resumeReadyCount = projects.filter((p) => p.resumeReady).length;
+  const ghConn = (state?.platformConnections || []).find((c) => c.provider === 'github_projects');
 
   const portfolioReadyCount = projects.filter((p) => p.status === 'Portfolio ready').length;
   const unreviewedConfidentialCount = projects.filter(
@@ -64,6 +95,62 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
       added = mergeSeedProjectsInDraft(draft);
     });
     addToast?.(`Loaded ${added} PRD inventory projects (unknowns marked honestly; existing items untouched) ✓`, 'success');
+  };
+
+  const handleSyncGithubAsg7 = async () => {
+    setSyncingGithub(true);
+    try {
+      const res = await fetchGithubReposForUser('asg-7', {
+        etag: ghConn?.lastSubmissionCursor || null
+      });
+      if (!res.ok) {
+        mutateState?.((draft) => {
+          upsertPlatformConnectionInDraft(draft, {
+            id: 'conn-github_projects',
+            provider: 'github_projects',
+            connectionMode: 'public_handle',
+            status: res.rateLimited ? 'stale' : 'error',
+            handle: 'asg-7',
+            lastAttemptAt: new Date().toISOString(),
+            lastError: res.error
+          });
+        });
+        addToast?.(res.error, 'warning');
+        return;
+      }
+      if (res.notModified) {
+        addToast?.('GitHub asg-7 repositories unchanged (ETag 304) ✓', 'info');
+        return;
+      }
+      let report = { added: 0, updated: 0, results: [] };
+      mutateState?.((draft) => {
+        report = mergeGithubReposInDraft(draft, res.repos, { nowIso: res.syncedAt });
+        upsertPlatformConnectionInDraft(draft, {
+          id: 'conn-github_projects',
+          provider: 'github_projects',
+          connectionMode: 'public_handle',
+          status: 'connected',
+          handle: 'asg-7',
+          lastAttemptAt: res.syncedAt,
+          lastSuccessAt: res.syncedAt,
+          lastSubmissionCursor: res.etag || null,
+          lastError: ''
+        });
+      });
+      setGithubSyncResults(report.results);
+      addToast?.(`Synced asg-7 GitHub repos: +${report.added} added, ${report.updated} updated ✓`, 'success');
+    } finally {
+      setSyncingGithub(false);
+    }
+  };
+
+  const handleLoadAsg7Snapshot = () => {
+    let report = { added: 0, updated: 0, results: [] };
+    mutateState?.((draft) => {
+      report = mergeGithubReposInDraft(draft, ASG7_GITHUB_REPOS_SNAPSHOT);
+    });
+    setGithubSyncResults(report.results);
+    addToast?.(`Loaded ${ASG7_GITHUB_REPOS_SNAPSHOT.length} asg-7 repositories (+${report.added} new, ${report.updated} updated; user decisions preserved) ✓`, 'success');
   };
 
   const handleLoadSeedCredentials = () => {
@@ -189,6 +276,23 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={syncingGithub}
+                  onClick={handleSyncGithubAsg7}
+                  data-testid="sync-github-asg7-btn"
+                >
+                  {syncingGithub ? 'Syncing asg-7...' : 'Sync GitHub (asg-7)'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleLoadAsg7Snapshot}
+                  data-testid="load-asg7-snapshot-btn"
+                >
+                  Load 19 asg-7 Repos
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => setEditingProject({ priorityGroup: 'first', status: 'Audit', visibility: 'unknown' })}
                   data-testid="add-project-btn"
                 >
@@ -371,6 +475,36 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
             </form>
           )}
 
+          {resumeReadyCount > 5 && (
+            <StateBanner
+              tone="warn"
+              title="Resume-Ready Project Cap Warning"
+              message={`You currently have ${resumeReadyCount} projects marked Resume-Ready. Keep your resume focused on ~4–5 strongest Tier 1 projects.`}
+              testId="resume-cap-warning"
+            />
+          )}
+
+          {ghConn?.lastSuccessAt && (
+            <div className="mvp-muted-note">
+              Last GitHub sync (<code>asg-7</code>): <strong>{ghConn.lastSuccessAt.slice(0, 16).replace('T', ' ')}</strong>
+              {ghConn.lastError ? ` · Error: ${ghConn.lastError}` : ''}
+            </div>
+          )}
+
+          {githubSyncResults && githubSyncResults.length > 0 && (
+            <div className="card" data-testid="github-sync-results">
+              <div className="card-header-row">
+                <strong>GitHub Sync Results ({githubSyncResults.length} repo(s))</strong>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setGithubSyncResults(null)}>
+                  Dismiss
+                </button>
+              </div>
+              <div className="mvp-muted-note" style={{ marginTop: '4px', fontSize: '11px' }}>
+                {githubSyncResults.map((r) => `${r.name} (${r.action})`).join(' · ')}
+              </div>
+            </div>
+          )}
+
           <div className="card">
             <div className="mvp-filters-row" style={{ marginTop: 0 }}>
               <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
@@ -378,6 +512,31 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
                 {PROJECT_PRIORITY_GROUPS.map((g) => (
                   <option key={g.id} value={g.id}>{g.label}</option>
                 ))}
+              </select>
+              <select value={decisionFilter} onChange={(e) => setDecisionFilter(e.target.value)} aria-label="Filter by decision">
+                <option value="all">All Decisions</option>
+                {PROJECT_DECISIONS.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+              <select value={languageFilter} onChange={(e) => setLanguageFilter(e.target.value)} aria-label="Filter by language">
+                <option value="all">All Languages</option>
+                {availableLanguages.map((lang) => (
+                  <option key={lang} value={lang}>{lang}</option>
+                ))}
+              </select>
+              <select value={deployedFilter} onChange={(e) => setDeployedFilter(e.target.value)} aria-label="Filter by deployment">
+                <option value="all">Deployed &amp; Local</option>
+                <option value="deployed">Deployed (Live URL)</option>
+                <option value="not_deployed">Not Deployed</option>
+              </select>
+              <select value={resumeFilter} onChange={(e) => setResumeFilter(e.target.value)} aria-label="Filter by resume readiness">
+                <option value="all">All Resume States</option>
+                <option value="resume_ready">Resume-Ready Only ({resumeReadyCount})</option>
+              </select>
+              <select value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)} aria-label="Filter by risk flag">
+                <option value="all">All Risk States</option>
+                <option value="risk">Flagged (Confidential / Oversized)</option>
               </select>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="all">All Statuses</option>
@@ -400,6 +559,7 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
               <div className="mvp-stack" style={{ marginTop: '12px' }}>
                 {filteredProjects.map((proj) => {
                   const readiness = evaluatePortfolioReadiness(proj);
+                  const decisionEval = evaluateProjectDecisionScore(proj);
                   const projMilestones = milestones.filter((m) => m.projectId === proj.id);
                   const isExpanded = expandedProjectId === proj.id;
 
@@ -409,9 +569,17 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
                         <div>
                           <div className="mvp-job-title-row">
                             <strong>{proj.name}</strong>
+                            {proj.tier && (
+                              <span className={`mvp-badge mvp-badge-${proj.tier === 1 ? 'likely_eligible' : proj.tier === 2 ? 'warn' : 'neutral'}`}>
+                                Tier {proj.tier}
+                              </span>
+                            )}
                             <span className="mvp-badge mvp-badge-neutral">{proj.priorityGroup} priority</span>
                             <span className={`mvp-badge mvp-badge-${proj.status === 'Portfolio ready' ? 'likely_eligible' : 'neutral'}`}>
                               {proj.status}
+                            </span>
+                            <span className="mvp-badge mvp-badge-neutral" data-testid={`project-score-${proj.id}`}>
+                              Score: {decisionEval.label}
                             </span>
                             <span className="mvp-badge mvp-badge-neutral">
                               Checklist: {readiness.completedCount}/{readiness.totalCount}
@@ -431,16 +599,96 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
                             </div>
                           )}
                           <div className="mvp-muted-note">
+                            {proj.primaryLanguage ? `Lang: ${proj.primaryLanguage} · ` : ''}
+                            {proj.lastPushAt ? `Last push: ${proj.lastPushAt} · ` : ''}
+                            {proj.sizeKb !== null && proj.sizeKb !== undefined ? `Size: ${proj.sizeKb >= 1024 ? `${Math.round(proj.sizeKb / 1024)} MB` : `${proj.sizeKb} KB`} · ` : ''}
                             {proj.techStack?.length > 0 ? `Stack: ${proj.techStack.join(', ')} · ` : ''}
                             {proj.targetRoleAlignment?.length > 0 ? `Roles: ${proj.targetRoleAlignment.join(', ')} · ` : ''}
-                            Repo: {proj.repoUrl || 'unknown / unverified'}
-                            {proj.demoUrl ? ` · Demo: ${proj.demoUrl}` : ''}
+                            {proj.repoUrl ? (
+                              <a href={proj.repoUrl} target="_blank" rel="noreferrer">GitHub ↗</a>
+                            ) : (
+                              'Repo: unknown / unverified'
+                            )}
+                            {(proj.liveUrl || proj.demoUrl) && (
+                              <>
+                                {' · '}
+                                <a href={proj.liveUrl || proj.demoUrl} target="_blank" rel="noreferrer">Live Demo ↗</a>
+                              </>
+                            )}
+                          </div>
+                          <div className="mvp-muted-note" style={{ fontSize: '11px', marginTop: '2px' }}>
+                            <strong>Why this recommendation:</strong>{' '}
+                            {proj.decisionReason || decisionEval.reasons.join(' · ')}
                           </div>
                           {proj.nextAction && (
                             <div className="mvp-muted-note">
                               Next action: <strong>{proj.nextAction}</strong>
                             </div>
                           )}
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' }}>
+                            <label style={{ display: 'flex', gap: '4px', alignItems: 'center', fontSize: '12px' }}>
+                              <span>Decision:</span>
+                              <select
+                                aria-label={`Decision for ${proj.name}`}
+                                value={proj.decision || 'unreviewed'}
+                                onChange={(e) => {
+                                  const nextDec = e.target.value;
+                                  mutateState?.((draft) => {
+                                    const target = (draft.projects || []).find((x) => x.id === proj.id);
+                                    if (target) {
+                                      target.decision = nextDec;
+                                      target.updatedAt = new Date().toISOString();
+                                    }
+                                  });
+                                }}
+                                data-testid={`project-decision-${proj.id}`}
+                              >
+                                {PROJECT_DECISIONS.map((d) => (
+                                  <option key={d} value={d}>{d}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label style={{ display: 'flex', gap: '4px', alignItems: 'center', fontSize: '12px' }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(proj.resumeReady)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  mutateState?.((draft) => {
+                                    const target = (draft.projects || []).find((x) => x.id === proj.id);
+                                    if (target) target.resumeReady = checked;
+                                  });
+                                }}
+                              />
+                              <span>Resume-Ready</span>
+                            </label>
+                            <select
+                              aria-label={`Link learning subject to ${proj.name}`}
+                              value=""
+                              onChange={(e) => {
+                                const subj = e.target.value;
+                                if (!subj) return;
+                                mutateState?.((draft) => {
+                                  const target = (draft.projects || []).find((x) => x.id === proj.id);
+                                  if (target) {
+                                    const cur = new Set(target.learningSubjects || []);
+                                    cur.add(subj);
+                                    target.learningSubjects = [...cur];
+                                  }
+                                });
+                              }}
+                            >
+                              <option value="">+ Link Learning Topic</option>
+                              {LEARNING_SUBJECTS.map((s) => (
+                                <option key={s} value={s}>{s}</option>
+                              ))}
+                            </select>
+                            {(proj.learningSubjects || []).map((ls) => (
+                              <span key={ls} className="mvp-badge mvp-badge-neutral" style={{ fontSize: '10px' }}>
+                                {ls}
+                              </span>
+                            ))}
+                          </div>
                         </div>
 
                         <div className="mvp-job-actions">

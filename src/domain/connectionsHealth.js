@@ -176,3 +176,100 @@ export function buildConnectionsMatrix(
     }
   ];
 }
+
+export function buildConnectionCentreGroups(state = {}, options = {}) {
+  const baseMatrix = buildConnectionsMatrix(state, options);
+  const conns = new Map((state.platformConnections || []).map((c) => [c.provider, c]));
+  const cf = conns.get('codeforces');
+  const nc = conns.get('neetcode_github_sync');
+  const gh = conns.get('github_projects');
+
+  return {
+    jobDiscovery: baseMatrix.filter((r) =>
+      ['public-ats-feeds', 'scheduled-feed-refresh', 'serverless-url-intake', 'job-boards-manual-capture'].includes(r.id)
+    ),
+    codingPlatforms: [
+      {
+        id: 'codeforces',
+        name: 'Codeforces',
+        capability: 'Official public REST API (user.info, user.status, user.rating; max 1 req/2s).',
+        status:
+          cf?.status === 'connected'
+            ? CONNECTION_STATES.CONNECTED
+            : cf?.status === 'error'
+              ? CONNECTION_STATES.ERROR
+              : CONNECTION_STATES.NOT_CONNECTED,
+        lastSuccess: formatShortTimestamp(cf?.lastSuccessAt),
+        lastAttempt: formatShortTimestamp(cf?.lastAttemptAt),
+        lastError: cf?.lastError || 'None',
+        dataTypes: 'Profile, submissions, verdicts, rating history',
+        privacyNote: 'Public handle only. Zero passwords or cookies.',
+        routeTarget: 'dsa'
+      },
+      {
+        id: 'neetcode_github_sync',
+        name: 'NeetCode (via GitHub Sync Repo)',
+        capability: 'Reads user-configured public repo (e.g. asg-7/neetcode-submissions) via GitHub API.',
+        status: nc?.lastSuccessAt ? CONNECTION_STATES.PARTIALLY_SUPPORTED : CONNECTION_STATES.NOT_CONNECTED,
+        lastSuccess: formatShortTimestamp(nc?.lastSuccessAt),
+        lastAttempt: formatShortTimestamp(nc?.lastAttemptAt),
+        lastError: nc?.lastError || 'None',
+        dataTypes: 'Committed solution filenames & languages',
+        privacyNote: 'Public GitHub repository only.',
+        routeTarget: 'dsa'
+      },
+      {
+        id: 'leetcode',
+        name: 'LeetCode',
+        capability: 'Manual CSV/JSON import & profile link only. Terms prohibit scraping/crawling.',
+        status: CONNECTION_STATES.MANUAL_CAPTURE,
+        lastSuccess: 'Manual import available',
+        lastAttempt: 'N/A',
+        lastError: 'Official personal-submission API not supported',
+        dataTypes: 'User-exported CSV/JSON or manual attempt capture',
+        privacyNote: 'Never stores passwords or LEETCODE_SESSION cookies.',
+        routeTarget: 'dsa'
+      },
+      {
+        id: 'hackerrank',
+        name: 'HackerRank',
+        capability: 'Manual capture & profile link only. Documented APIs target Work/team admin.',
+        status: CONNECTION_STATES.MANUAL_CAPTURE,
+        lastSuccess: 'Manual import available',
+        lastAttempt: 'N/A',
+        lastError: 'No general personal practice-history API verified',
+        dataTypes: 'Manual attempt capture',
+        privacyNote: 'Profile shortcut only.',
+        routeTarget: 'dsa'
+      }
+    ],
+    sqlSources: [
+      {
+        id: 'sql-first-party',
+        name: 'SQL Practice Sources (LeetCode SQL / HackerRank SQL / DataLemur / StrataScratch / SQLBolt)',
+        capability: 'First-party SQL Mind Map with manual attempt tracking, dialect templates, and opt-in query notes.',
+        status: CONNECTION_STATES.MANUAL_CAPTURE,
+        lastSuccess: 'First-party tracker active',
+        lastAttempt: 'N/A',
+        lastError: 'None (external APIs not assumed)',
+        dataTypes: 'Manual SQL problem progress & revision queue',
+        privacyNote: 'Stored locally in browser only.',
+        routeTarget: 'dsa'
+      }
+    ],
+    learningAndProjects: [
+      ...baseMatrix.filter((r) => ['youtube-playlist-metadata', 'local-backup-restore'].includes(r.id)),
+      {
+        id: 'github-projects-asg7',
+        sourceName: 'GitHub Public Repositories (asg-7)',
+        capability: 'Reads public repos via GitHub REST API with ETag caching. Preserves user project decisions.',
+        status: gh?.status === 'connected' ? CONNECTION_STATES.CONNECTED : gh?.status === 'error' ? CONNECTION_STATES.ERROR : CONNECTION_STATES.NOT_CONNECTED,
+        lastSuccess: formatShortTimestamp(gh?.lastSuccessAt),
+        lastError: gh?.lastError || 'None',
+        userActionFallback: 'Sync public repos in Projects or add manual projects anytime.',
+        actionType: 'open_projects',
+        actionLabel: 'Open Projects'
+      }
+    ]
+  };
+}

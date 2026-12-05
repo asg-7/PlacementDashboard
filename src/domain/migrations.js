@@ -16,8 +16,13 @@ import {
   createProjectMilestone,
   createRefreshRun,
   createUserPreferences,
-  createAssessment
+  createAssessment,
+  createPlatformConnection,
+  createPlatformSubmission,
+  createLearningResource,
+  createResourceProgress
 } from './canonicalModel.js';
+import { SEED_LEARNING_RESOURCES } from '../data/learningResources.js';
 
 export function parseSchemaVersion(version) {
   const match = String(version || '').trim().match(/^(\d+)\.(\d+)$/);
@@ -118,6 +123,27 @@ export function migrateStateToLatest(rawState, createEmptyStateFn) {
     ? rawState.refreshRuns.map((r) => createRefreshRun(r))
     : [];
 
+  const migratedPlatformConnections = Array.isArray(rawState.platformConnections)
+    ? rawState.platformConnections.map((c) => createPlatformConnection(c))
+    : [];
+
+  const migratedPlatformSubmissions = Array.isArray(rawState.platformSubmissions)
+    ? rawState.platformSubmissions.map((s) => createPlatformSubmission(s))
+    : [];
+
+  const existingResources = Array.isArray(rawState.learningResources)
+    ? rawState.learningResources.map((r) => createLearningResource(r))
+    : [];
+  const existingResourceIds = new Set(existingResources.map((r) => r.id));
+  const migratedLearningResources = [
+    ...existingResources,
+    ...SEED_LEARNING_RESOURCES.filter((r) => !existingResourceIds.has(r.id)).map((r) => createLearningResource(r))
+  ];
+
+  const migratedResourceProgress = Array.isArray(rawState.resourceProgress)
+    ? rawState.resourceProgress.map((rp) => createResourceProgress(rp))
+    : [];
+
   const nextMeta = {
     ...base.meta,
     ...(rawState.meta || {}),
@@ -174,6 +200,10 @@ export function migrateStateToLatest(rawState, createEmptyStateFn) {
         : base.postMvpIdeas || [],
     credentials: migratedCredentials,
     refreshRuns: migratedRefreshRuns,
+    platformConnections: migratedPlatformConnections,
+    platformSubmissions: migratedPlatformSubmissions,
+    learningResources: migratedLearningResources,
+    resourceProgress: migratedResourceProgress,
     curriculumLinks: mergedCurriculumLinks,
     preparation: {
       ...base.preparation,

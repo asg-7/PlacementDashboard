@@ -114,3 +114,57 @@ export async function checkPublicResourceUrl(url, { fetchImpl = globalThis.fetch
     };
   }
 }
+
+export async function checkPublicResourceBatch(items = [], { fetchImpl = globalThis.fetch } = {}) {
+  try {
+    const response = await fetchImpl('/api/fetch-job', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'check_resource_batch', items })
+    });
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        unavailable: true,
+        results: [],
+        error: 'Serverless link checker unavailable in static dev mode.'
+      };
+    }
+    return await response.json();
+  } catch {
+    return {
+      ok: false,
+      unavailable: true,
+      results: [],
+      error: 'Batch link check failed.'
+    };
+  }
+}
+
+export async function resolveYoutubePlaylistCandidates(query, { channelId = '', fetchImpl = globalThis.fetch } = {}) {
+  try {
+    const response = await fetchImpl('/api/fetch-job', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'resolve_youtube_playlist', query, channelId })
+    });
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        fallbackRequired: true,
+        candidates: [],
+        error: 'Serverless YouTube resolver unavailable in local dev mode.'
+      };
+    }
+    return await response.json();
+  } catch {
+    return {
+      ok: false,
+      fallbackRequired: true,
+      candidates: [],
+      error: 'Unable to resolve playlist.'
+    };
+  }
+}

@@ -308,6 +308,54 @@ export default function SettingsView({
               }
             />
           </label>
+          <label className="mvp-field">
+            <span>DSA Weak Pattern Threshold (%)</span>
+            <input
+              type="number"
+              min="10"
+              max="90"
+              value={state.userPreferences?.weakPatternThresholdPct ?? 50}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.weakPatternThresholdPct = Math.max(10, Math.min(90, Number(e.target.value) || 50));
+                })
+              }
+              data-testid="settings-weak-dsa-threshold"
+            />
+          </label>
+          <label className="mvp-field">
+            <span>SQL Weak Topic Threshold (%)</span>
+            <input
+              type="number"
+              min="10"
+              max="90"
+              value={state.userPreferences?.sqlWeakThresholdPct ?? 50}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.sqlWeakThresholdPct = Math.max(10, Math.min(90, Number(e.target.value) || 50));
+                })
+              }
+              data-testid="settings-weak-sql-threshold"
+            />
+          </label>
+          <label className="mvp-field">
+            <span>Preferred Video Language</span>
+            <select
+              value={state.userPreferences?.preferredVideoLanguage || 'both'}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.preferredVideoLanguage = e.target.value;
+                })
+              }
+            >
+              <option value="both">Both (English &amp; Hindi/Hinglish)</option>
+              <option value="English">English</option>
+              <option value="Hindi">Hindi / Hinglish</option>
+            </select>
+          </label>
         </div>
 
         <div className="mvp-pill-row" style={{ marginTop: '12px' }}>

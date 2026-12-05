@@ -5,6 +5,7 @@ import {
   VIDEO_STATUS_RANK,
   getStrongerApplicationStatus,
   getStrongerDsaMastery,
+  getStrongerResourceProgress,
   getStrongerVideoStatus,
   mergeJobSourceUpdate
 } from './canonicalModel.js';
@@ -26,7 +27,11 @@ const CANONICAL_COLLECTIONS = [
   { key: 'projects', entityType: 'Project', getId: (x) => x.id, labelFn: (x) => x.name },
   { key: 'projectMilestones', entityType: 'ProjectMilestone', getId: (x) => x.id, labelFn: (x) => x.title },
   { key: 'credentials', entityType: 'Credential', getId: (x) => x.id, labelFn: (x) => `${x.provider}: ${x.name}` },
-  { key: 'refreshRuns', entityType: 'RefreshRun', getId: (x) => x.id, labelFn: (x) => `${x.trigger} @ ${x.startedAt}` }
+  { key: 'refreshRuns', entityType: 'RefreshRun', getId: (x) => x.id, labelFn: (x) => `${x.trigger} @ ${x.startedAt}` },
+  { key: 'platformConnections', entityType: 'PlatformConnection', getId: (x) => x.id, labelFn: (x) => `${x.provider} (${x.status})` },
+  { key: 'platformSubmissions', entityType: 'PlatformSubmission', getId: (x) => x.id, labelFn: (x) => `${x.provider}: ${x.title}` },
+  { key: 'learningResources', entityType: 'LearningResource', getId: (x) => x.id, labelFn: (x) => `${x.subject}: ${x.title}` },
+  { key: 'resourceProgress', entityType: 'ResourceProgress', getId: (x) => x.id, labelFn: (x) => `${x.resourceId}${x.videoId ? ` (${x.videoId})` : ''}` }
 ];
 
 export function buildFullBackupPayload(state, nowIso = new Date().toISOString()) {
@@ -340,6 +345,16 @@ function resolveNonOverwritingMerge(entityType, existing, incoming) {
       status: completed ? 'completed' : stronger,
       completed,
       watchedDate: existing.watchedDate || incoming.watchedDate || null,
+      notes: existing.notes || incoming.notes || ''
+    };
+  }
+  if (entityType === 'ResourceProgress') {
+    const stronger = getStrongerResourceProgress(existing.status, incoming.status);
+    return {
+      ...incoming,
+      ...existing,
+      status: stronger,
+      doneAt: existing.doneAt || incoming.doneAt || null,
       notes: existing.notes || incoming.notes || ''
     };
   }

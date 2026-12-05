@@ -1,5 +1,5 @@
-export const SCHEMA_VERSION = '2027.3';
-export const SUPPORTED_SCHEMA_VERSIONS = ['2027.1', '2027.2', '2027.3'];
+export const SCHEMA_VERSION = '2027.4';
+export const SUPPORTED_SCHEMA_VERSIONS = ['2027.1', '2027.2', '2027.3', '2027.4'];
 
 export const JOB_SOURCE_OWNED_FIELDS = [
   'company',
@@ -87,6 +87,50 @@ export const VIDEO_STATUS_RANK = {
   completed: 3
 };
 
+export const RESOURCE_PROGRESS_RANK = {
+  not_started: 0,
+  in_progress: 1,
+  skipped: 2,
+  needs_revision: 3,
+  done: 4
+};
+
+export function getStrongerResourceProgress(currentStatus, incomingStatus) {
+  const curRank = RESOURCE_PROGRESS_RANK[currentStatus] ?? 0;
+  const incRank = RESOURCE_PROGRESS_RANK[incomingStatus] ?? 0;
+  return curRank >= incRank ? currentStatus : incomingStatus;
+}
+
+export function inferJobProvider(input = {}) {
+  if (input.provider && String(input.provider).trim()) {
+    return String(input.provider).trim().toLowerCase();
+  }
+  const ats = String(input.atsProvider || '').trim().toLowerCase();
+  if (ats && ats !== 'unknown' && ats !== 'manual') return ats;
+  const url = String(input.sourceUrl || input.officialApplicationUrl || input.canonicalJobUrl || '').toLowerCase();
+  if (url.includes('linkedin.com')) return 'linkedin';
+  if (url.includes('naukri.com')) return 'naukri';
+  if (url.includes('glassdoor.')) return 'glassdoor';
+  if (url.includes('internshala.com')) return 'internshala';
+  if (url.includes('unstop.com')) return 'unstop';
+  if (url.includes('indeed.')) return 'indeed';
+  if (url.includes('reddit.com')) return 'reddit';
+  if (url.includes('greenhouse.io')) return 'greenhouse';
+  if (url.includes('lever.co')) return 'lever';
+  if (url.includes('ashbyhq.com')) return 'ashby';
+  if (url.includes('smartrecruiters.com')) return 'smartrecruiters';
+  const srcId = String(input.sourceIdentifier || input.source || '').toLowerCase();
+  if (srcId.includes('linkedin')) return 'linkedin';
+  if (srcId.includes('naukri')) return 'naukri';
+  if (srcId.includes('glassdoor')) return 'glassdoor';
+  if (srcId.includes('internshala')) return 'internshala';
+  if (srcId.includes('unstop')) return 'unstop';
+  if (srcId.includes('reddit')) return 'reddit';
+  if (srcId.includes('referral')) return 'referral';
+  if (input.sourceType === 'ats_public') return 'company_careers';
+  return 'user_added';
+}
+
 export function slugify(input) {
   return String(input || '')
     .trim()
@@ -173,20 +217,34 @@ export function createJobSource(input = {}) {
   const sourceUrl = input.sourceUrl || '';
   const externalJobId = input.externalJobId || '';
   const requisitionId = input.requisitionId || '';
-  const seed = `${canonicalJobId}|${sourceType}|${externalJobId || requisitionId || sourceUrl}`;
+  const provider = inferJobProvider(input);
+  const sourceClass =
+    input.sourceClass ||
+    (sourceType === 'ats_public' || ['greenhouse', 'lever', 'ashby', 'smartrecruiters'].includes(provider)
+      ? 'employer_ats'
+      : ['linkedin', 'naukri', 'glassdoor', 'internshala', 'unstop', 'indeed', 'reddit'].includes(provider)
+        ? 'third_party'
+        : 'user_provided');
+  const seed = `${canonicalJobId}|${provider}|${sourceType}|${externalJobId || requisitionId || sourceUrl}`;
   return {
     id: input.id || createStableId('jsrc', seed),
     canonical_job_id: canonicalJobId,
+    provider,
+    subreddit: input.subreddit || null,
+    sourceClass,
     sourceType,
-    atsProvider: input.atsProvider || 'unknown',
+    atsProvider: input.atsProvider || (sourceClass === 'employer_ats' ? provider : 'unknown'),
     boardSlug: input.boardSlug || null,
     externalJobId,
     requisitionId,
+    sourceListingId: input.sourceListingId || externalJobId || requisitionId || '',
     sourceUrl,
     discoveredAt: input.discoveredAt || new Date().toISOString(),
+    sourcePostedAt: input.sourcePostedAt || null,
     lastCheckedAt: input.lastCheckedAt || new Date().toISOString(),
     lastConfirmedActiveAt: input.lastConfirmedActiveAt || null,
     sourceStatus: input.sourceStatus || 'active',
+    evidence: input.evidence || '',
     rawPayloadHash: input.rawPayloadHash || null
   };
 }
@@ -201,15 +259,19 @@ export function createJob(input = {}) {
       : [
           createJobSource({
             canonical_job_id: canonicalId,
+            provider: inferJobProvider(input),
+            subreddit: input.subreddit || null,
             sourceType: input.sourceType || 'manual_only',
             atsProvider: input.atsProvider || 'unknown',
             boardSlug: input.boardSlug || null,
             externalJobId: input.externalJobId || input.sourceIdentifier || '',
             requisitionId: input.requisitionId || '',
-            sourceUrl: input.officialApplicationUrl || input.canonicalJobUrl || '',
+            sourceUrl: input.sourceUrl || input.officialApplicationUrl || input.canonicalJobUrl || '',
             discoveredAt: input.discoveredDate || input.firstSeen || nowIso,
+            sourcePostedAt: input.postingDate || input.sourcePostedAt || null,
             lastCheckedAt: input.lastChecked || nowIso,
-            lastConfirmedActiveAt: input.lastConfirmedActive || null
+            lastConfirmedActiveAt: input.lastConfirmedActive || null,
+            sourceStatus: input.sourceType === 'ats_public' ? 'verified' : 'unverified'
           })
         ];
 
@@ -449,6 +511,7 @@ export function createLearningItem(input = {}) {
     actualMinutes: Number(input.actualMinutes) || 0,
     resourceUrl: input.resourceUrl || '',
     evidenceRef: input.evidenceRef || '',
+    resourceIds: Array.isArray(input.resourceIds) ? [...input.resourceIds] : [],
     notes: input.notes || '',
     nextAction: input.nextAction || '',
     updatedAt: input.updatedAt || new Date().toISOString()
@@ -488,23 +551,31 @@ export function createPlaylistVideo(input = {}) {
 }
 
 export function createDSAProblem(input = {}) {
+  const domain = input.domain === 'sql' ? 'sql' : 'dsa';
   const canonicalProblemId =
     input.canonicalProblemId ||
     input.id ||
-    createStableId('dsa', `${input.platform || 'custom'}|${input.platformId || input.title || ''}`);
+    createStableId(domain, `${input.platform || 'custom'}|${input.platformId || input.title || ''}`);
   return {
     id: input.id || canonicalProblemId,
     canonicalProblemId,
-    platform: input.platform || 'LeetCode',
+    domain,
+    platform: input.platform || (domain === 'sql' ? 'LeetCode SQL' : 'LeetCode'),
     platformId: input.platformId || '',
+    platformIds: input.platformIds && typeof input.platformIds === 'object' ? { ...input.platformIds } : {},
+    platformUrls: input.platformUrls && typeof input.platformUrls === 'object' ? { ...input.platformUrls } : {},
     title: String(input.title || '').trim(),
     aliases: Array.isArray(input.aliases) ? [...input.aliases] : [],
     url: input.url || '',
     difficulty: input.difficulty || 'Easy',
-    primaryPattern: input.primaryPattern || 'Arrays & Hashing',
+    topic: input.topic || '',
+    primaryPattern: input.primaryPattern || (domain === 'sql' ? 'Query foundations' : 'Arrays & Hashing'),
     secondaryPatterns: Array.isArray(input.secondaryPatterns) ? [...input.secondaryPatterns] : [],
-    language: input.language || 'Python',
+    technique: input.technique || '',
+    dialect: input.dialect || '',
+    language: input.language || (domain === 'sql' ? 'SQL' : 'Python'),
     masteryState: input.masteryState || 'not_started',
+    platformAccepted: Boolean(input.platformAccepted),
     attemptCount: Number(input.attemptCount) || 0,
     firstAttemptAt: input.firstAttemptAt || null,
     lastAttemptAt: input.lastAttemptAt || null,
@@ -512,6 +583,13 @@ export function createDSAProblem(input = {}) {
     independentSolved: Boolean(input.independentSolved),
     complexityTime: input.complexityTime || '',
     complexitySpace: input.complexitySpace || '',
+    latestRuntimeMs: input.latestRuntimeMs ?? null,
+    latestMemoryBytes: input.latestMemoryBytes ?? null,
+    runtimePercentile: input.runtimePercentile ?? null,
+    memoryPercentile: input.memoryPercentile ?? null,
+    lastSyncedAt: input.lastSyncedAt || null,
+    dataSource: input.dataSource || 'manual',
+    queryText: input.queryText || '',
     mistakeNotes: input.mistakeNotes || '',
     nextRevisionDate: input.nextRevisionDate || null,
     revisionStage: Number(input.revisionStage) || 0
@@ -521,15 +599,27 @@ export function createDSAProblem(input = {}) {
 export function createDSAAttempt(input = {}) {
   const solveType = input.solveType || (input.independent ? 'independent' : 'hint_used');
   const nowIso = input.attemptedAt || new Date().toISOString();
+  const domain = input.domain === 'sql' ? 'sql' : 'dsa';
   return {
     id: input.id || createStableId('dsaa', `${input.problemId || input.canonicalProblemId || ''}|${nowIso}`),
     problemId: input.problemId || input.canonicalProblemId || '',
     canonicalProblemId: input.canonicalProblemId || input.problemId || '',
+    domain,
+    provider: input.provider || input.platform || 'manual',
+    externalSubmissionId: input.externalSubmissionId || null,
     date: input.date || nowIso.slice(0, 10),
     attemptedAt: nowIso,
-    language: input.language || 'Python',
+    language: input.language || (domain === 'sql' ? 'SQL' : 'Python'),
+    dialect: input.dialect || '',
     solveType,
     independent: solveType === 'independent',
+    verdict: input.verdict || '',
+    accepted: input.accepted ?? null,
+    runtimeMs: input.runtimeMs ?? null,
+    memoryBytes: input.memoryBytes ?? null,
+    runtimePercentile: input.runtimePercentile ?? null,
+    memoryPercentile: input.memoryPercentile ?? null,
+    queryText: input.queryText || '',
     durationMinutes: Number(input.durationMinutes) || 0,
     complexityTime: input.complexityTime || '',
     complexitySpace: input.complexitySpace || '',
@@ -537,25 +627,144 @@ export function createDSAAttempt(input = {}) {
   };
 }
 
-export function createProject(input = {}) {
+export function createPlatformConnection(input = {}) {
+  const provider = String(input.provider || 'unknown').trim().toLowerCase();
   return {
-    id: input.id || createStableId('proj', input.repoUrl || input.slug || input.name || 'project'),
+    id: input.id || `conn-${provider}`,
+    provider,
+    connectionMode: input.connectionMode || 'manual',
+    status: input.status || 'not_connected',
+    externalAccountId: input.externalAccountId || '',
+    handle: input.handle || '',
+    displayName: input.displayName || '',
+    scopes: Array.isArray(input.scopes) ? [...input.scopes] : [],
+    connectedAt: input.connectedAt || null,
+    lastAttemptAt: input.lastAttemptAt || null,
+    lastSuccessAt: input.lastSuccessAt || null,
+    lastSubmissionCursor: input.lastSubmissionCursor || null,
+    dataCoverage: Array.isArray(input.dataCoverage) ? [...input.dataCoverage] : [],
+    lastError: input.lastError || '',
+    termsReviewedAt: input.termsReviewedAt || '2026-12-05',
+    ratingHistory: Array.isArray(input.ratingHistory) ? [...input.ratingHistory] : [],
+    profileStats: input.profileStats && typeof input.profileStats === 'object' ? { ...input.profileStats } : null
+  };
+}
+
+export function createPlatformSubmission(input = {}) {
+  const provider = String(input.provider || 'unknown').trim().toLowerCase();
+  const extSubId = String(input.externalSubmissionId || '').trim();
+  const id = input.id || `${provider}:${extSubId || createStableId('sub', `${provider}|${input.title || ''}|${input.submittedAt || ''}`)}`;
+  return {
+    id,
+    provider,
+    externalSubmissionId: extSubId,
+    externalAccountId: input.externalAccountId || '',
+    canonicalProblemId: input.canonicalProblemId || '',
+    externalProblemId: input.externalProblemId || '',
+    problemSlug: input.problemSlug || '',
+    title: String(input.title || '').trim(),
+    submittedAt: input.submittedAt || new Date().toISOString(),
+    language: input.language || '',
+    verdict: input.verdict || '',
+    accepted: Boolean(input.accepted),
+    runtimeMs: input.runtimeMs ?? null,
+    memoryBytes: input.memoryBytes ?? null,
+    runtimePercentile: input.runtimePercentile ?? null,
+    memoryPercentile: input.memoryPercentile ?? null,
+    sourceUrl: input.sourceUrl || '',
+    rawSourceRef: input.rawSourceRef || '',
+    importedAt: input.importedAt || new Date().toISOString(),
+    lastSeenAt: input.lastSeenAt || new Date().toISOString()
+  };
+}
+
+export function createLearningResource(input = {}) {
+  return {
+    id: input.id || createStableId('res', `${input.subject || 'general'}|${input.title || ''}`),
+    subject: input.subject || 'DSA',
+    roadmapTopicIds: Array.isArray(input.roadmapTopicIds) ? [...input.roadmapTopicIds] : [],
+    kind: input.kind || 'youtube_playlist',
+    title: String(input.title || '').trim(),
+    creator: input.creator || '',
+    url: input.url || '',
+    playlistId: input.playlistId || '',
+    channelUrl: input.channelUrl || '',
+    fallbackSearchUrl: input.fallbackSearchUrl || '',
+    language: input.language || 'English',
+    level: input.level || 'Beginner',
+    priority: Number(input.priority) || 2,
+    orderInSubject: Number(input.orderInSubject) || 1,
+    provenance: input.provenance || 'candidate',
+    evidence: Array.isArray(input.evidence) ? input.evidence.map((e) => ({ ...e })) : [],
+    verification: {
+      status: input.verification?.status || 'link_pending',
+      checkedAt: input.verification?.checkedAt || null,
+      method: input.verification?.method || null,
+      note: input.verification?.note || ''
+    },
+    addedBy: input.addedBy || 'user',
+    updatedAt: input.updatedAt || new Date().toISOString()
+  };
+}
+
+export function createResourceProgress(input = {}) {
+  const resourceId = input.resourceId || '';
+  const videoId = input.videoId || '';
+  const id = input.id || (videoId ? `${resourceId}::${videoId}` : `${resourceId}::root`);
+  return {
+    id,
+    resourceId,
+    videoId: videoId || undefined,
+    status: input.status || 'not_started',
+    doneAt: input.doneAt || null,
+    notes: input.notes || '',
+    section: input.section || '',
+    updatedAt: input.updatedAt || new Date().toISOString()
+  };
+}
+
+export function createProject(input = {}) {
+  const demoUrl = input.demoUrl || input.liveUrl || '';
+  return {
+    id: input.id || createStableId('proj', input.githubFullName || input.repoUrl || input.slug || input.name || 'project'),
+    source: input.source || (input.githubFullName ? 'github' : 'manual'),
+    githubFullName: input.githubFullName || '',
     name: String(input.name || '').trim(),
     slug: input.slug || slugify(input.name),
     repoUrl: input.repoUrl || '',
-    demoUrl: input.demoUrl || '',
+    demoUrl,
+    liveUrl: demoUrl,
     description: input.description || '',
+    primaryLanguage: input.primaryLanguage || '',
     techStack: Array.isArray(input.techStack) ? [...input.techStack] : [],
     priorityGroup: input.priorityGroup || 'second',
     status: input.status || 'Audit',
+    tier: input.tier ?? null,
+    decision: input.decision || 'unreviewed',
+    decisionReason: input.decisionReason || '',
     targetRoleAlignment: Array.isArray(input.targetRoleAlignment) ? [...input.targetRoleAlignment] : [],
+    targetRoleFit: Array.isArray(input.targetRoleFit)
+      ? [...input.targetRoleFit]
+      : Array.isArray(input.targetRoleAlignment)
+        ? [...input.targetRoleAlignment]
+        : [],
+    estimatedHoursToFinish: input.estimatedHoursToFinish ?? null,
+    learningSubjects: Array.isArray(input.learningSubjects) ? [...input.learningSubjects] : [],
     privacyReviewed: Boolean(input.privacyReviewed),
     hasConfidentialDataWarning: Boolean(input.hasConfidentialDataWarning),
+    hasAuditedFiles: Boolean(input.hasAuditedFiles),
     checklist: input.checklist || {},
+    resumeReady: Boolean(input.resumeReady || input.status === 'Portfolio ready'),
     notes: input.notes || '',
     nextAction: input.nextAction || '',
     visibility: input.visibility || 'unknown',
-    lastAuditedAt: input.lastAuditedAt || null
+    createdAt: input.createdAt || null,
+    lastPushAt: input.lastPushAt || null,
+    sizeKb: input.sizeKb ?? null,
+    commitCount: input.commitCount ?? null,
+    lastAuditedAt: input.lastAuditedAt || null,
+    lastSyncedAt: input.lastSyncedAt || null,
+    updatedAt: input.updatedAt || new Date().toISOString()
   };
 }
 
@@ -631,6 +840,15 @@ export function createUserPreferences(input = {}) {
     revisionIntervalsDays: Array.isArray(input.revisionIntervalsDays)
       ? [...input.revisionIntervalsDays]
       : [1, 3, 7, 14],
+    weakPatternThresholdPct: Number(input.weakPatternThresholdPct) || 50,
+    sqlWeakThresholdPct: Number(input.sqlWeakThresholdPct) || 50,
+    targetRoles: Array.isArray(input.targetRoles) ? [...input.targetRoles] : [],
+    preferredVideoLanguage: input.preferredVideoLanguage || 'both',
+    dsaProfiles: {
+      leetcode: input.dsaProfiles?.leetcode || '',
+      hackerrank: input.dsaProfiles?.hackerrank || '',
+      codeforces: input.dsaProfiles?.codeforces || ''
+    },
     freshnessWindowHours: Number(input.freshnessWindowHours) || 48,
     lastBackupAt: input.lastBackupAt ?? null,
     backupReminderHours: Number(input.backupReminderHours) || 48,

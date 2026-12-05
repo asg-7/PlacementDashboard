@@ -3,8 +3,10 @@ import { PageHeader, StateBanner } from '../../components/shared/StatePatterns';
 import {
   CONNECTION_BADGE_MAP,
   CONNECTION_STATES,
+  buildConnectionCentreGroups,
   buildConnectionsMatrix
 } from '../../domain/connectionsHealth';
+import { syncCodeforcesAccount, importPlatformSubmissionsInDraft, upsertPlatformConnectionInDraft } from '../../domain/platformConnectors';
 
 const REGISTRY_STATUS_BADGE = {
   verified_active: 'mvp-badge-likely_eligible',
@@ -15,6 +17,8 @@ const REGISTRY_STATUS_BADGE = {
 
 export default function ConnectionsShellView({
   state = {},
+  mutateState,
+  addToast,
   companies = [],
   sourceHealth,
   failedFetches,
@@ -27,9 +31,16 @@ export default function ConnectionsShellView({
   const [statusFilter, setStatusFilter] = useState('all');
   const [registryFilter, setRegistryFilter] = useState('all');
   const [companySearch, setCompanySearch] = useState('');
+  const [syncingSupported, setSyncingSupported] = useState(false);
+  const [supportedSyncReport, setSupportedSyncReport] = useState(null);
 
   const matrix = useMemo(
     () => buildConnectionsMatrix(state, { sourceHealth, failedFetches }),
+    [state, sourceHealth, failedFetches]
+  );
+
+  const groups = useMemo(
+    () => buildConnectionCentreGroups(state, { sourceHealth, failedFetches }),
     [state, sourceHealth, failedFetches]
   );
 
@@ -74,6 +85,9 @@ export default function ConnectionsShellView({
       case 'open_learning':
         onNavigate?.('learning');
         break;
+      case 'open_projects':
+        onNavigate?.('projects');
+        break;
       case 'open_outreach':
         onNavigate?.('outreach');
         break;
@@ -86,18 +100,77 @@ export default function ConnectionsShellView({
     }
   };
 
+  const handleSyncSupportedAccounts = async () => {
+    setSyncingSupported(true);
+    const results = [];
+    try {
+      if (onRunLiveRefresh) {
+        await onRunLiveRefresh();
+        results.push({ provider: 'Public ATS Feeds', status: 'ok', detail: 'Refreshed verified employer boards' });
+      }
+      const cfConn = (state.platformConnections || []).find((c) => c.provider === 'codeforces' && c.handle);
+      if (cfConn?.handle) {
+        const cfRes = await syncCodeforcesAccount(cfConn.handle);
+        if (cfRes.ok) {
+          let stats = { importedSubmissions: 0, skippedDuplicates: 0 };
+          mutateState?.((draft) => {
+            stats = importPlatformSubmissionsInDraft(draft, cfRes.submissions, {
+              provider: 'codeforces',
+              handle: cfRes.profile.handle
+            });
+            upsertPlatformConnectionInDraft(draft, {
+              id: 'conn-codeforces',
+              provider: 'codeforces',
+              status: 'connected',
+              lastAttemptAt: cfRes.syncedAt,
+              lastSuccessAt: cfRes.syncedAt,
+              lastError: ''
+            });
+          });
+          results.push({
+            provider: `Codeforces (${cfConn.handle})`,
+            status: 'ok',
+            detail: `+${stats.importedSubmissions} new submissions`
+          });
+        } else {
+          results.push({ provider: `Codeforces (${cfConn.handle})`, status: 'error', detail: cfRes.error });
+        }
+      } else {
+        results.push({ provider: 'Codeforces', status: 'skipped', detail: 'No handle verified yet in DSA -> Platform Sync' });
+      }
+      results.push({
+        provider: 'LeetCode / HackerRank / LinkedIn / Naukri / Glassdoor',
+        status: 'manual',
+        detail: 'Manual import / capture only (no automated private account sync)'
+      });
+      setSupportedSyncReport(results);
+      addToast?.('Supported accounts sync finished — inspect per-provider report', 'info');
+    } finally {
+      setSyncingSupported(false);
+    }
+  };
+
   return (
     <div className="mvp-page" data-testid="view-connections-shell">
       <PageHeader
         gate="Gate 1 & Gate 4 · Connections & Source Health"
         title="Connections &amp; Company ATS Registry"
-        subtitle="Truthful source-health matrix across ATS feeds, URL intake, YouTube metadata, scheduled refresh, and backup safety. Saved profile links are manual outreach records, never live syncs."
+        subtitle="Truthful source-health matrix across ATS feeds, coding platforms, SQL practice sources, learning/GitHub providers, and backup safety."
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={syncingSupported || refreshingFeed}
+              onClick={handleSyncSupportedAccounts}
+              data-testid="sync-supported-accounts-btn"
+            >
+              {syncingSupported ? 'Syncing Supported...' : 'Sync Supported Accounts'}
+            </button>
             {onRunLiveRefresh && (
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-ghost btn-sm"
                 disabled={refreshingFeed}
                 onClick={onRunLiveRefresh}
                 data-testid="connections-retry-ats-btn"
@@ -118,8 +191,55 @@ export default function ConnectionsShellView({
       <StateBanner
         tone="info"
         title="Honest Integration Policy (Zero Fake Sync Claims)"
-        message="Only tested public ATS endpoints (Greenhouse, Lever, Ashby, SmartRecruiters) can show Connected and tested. LinkedIn, Naukri, Internshala, Unstop, and Glassdoor remain Manual capture available only — zero private login scraping, zero saved-profile sync claims, and zero automated job submission."
+        message="Only tested public ATS endpoints (Greenhouse, Lever, Ashby, SmartRecruiters), official public APIs (Codeforces), and public GitHub repos can show live sync. LinkedIn, Naukri, Internshala, Unstop, Glassdoor, LeetCode, and HackerRank remain manual capture/import only — zero private login scraping or cookie storage."
       />
+
+      {supportedSyncReport && (
+        <div className="card" data-testid="supported-sync-report">
+          <h3 style={{ margin: '0 0 8px 0' }}>Sync Supported Accounts Report</h3>
+          <ul className="mvp-task-list">
+            {supportedSyncReport.map((r) => (
+              <li key={r.provider} style={{ fontSize: '12px' }}>
+                <strong>{r.provider}</strong>: [{r.status}] {r.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* GROUPED PROVIDER CARDS (Coding Platforms & SQL Sources) */}
+      <div className="card" data-testid="connections-coding-sql-cards">
+        <h2 style={{ margin: '0 0 8px 0', fontSize: '16px' }}>Coding &amp; SQL Platforms</h2>
+        <div className="mvp-form-grid">
+          {[...groups.codingPlatforms, ...groups.sqlSources].map((item) => (
+            <div key={item.id} className="mvp-checkpoint-card" data-testid={`conn-card-${item.id}`}>
+              <div className="mvp-job-title-row">
+                <strong>{item.name}</strong>
+                <span className={`mvp-badge ${CONNECTION_BADGE_MAP[item.status] || 'mvp-badge-neutral'}`}>
+                  {item.status}
+                </span>
+              </div>
+              <div className="mvp-muted-note" style={{ marginTop: '4px' }}>{item.capability}</div>
+              <div className="mvp-muted-note" style={{ fontSize: '11px', marginTop: '4px' }}>
+                Data: {item.dataTypes} · Last success: {item.lastSuccess} · Error: {item.lastError}
+              </div>
+              <div className="mvp-muted-note" style={{ fontSize: '11px' }}>
+                Privacy: {item.privacyNote}
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  style={{ marginTop: '6px' }}
+                  onClick={() => onNavigate(item.routeTarget)}
+                >
+                  Manage in DSA / SQL
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
 
       {/* SOURCE HEALTH & PLATFORM MATRIX */}
       <div className="card" data-testid="connections-health-matrix">

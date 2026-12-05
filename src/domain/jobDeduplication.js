@@ -104,7 +104,7 @@ function mergeSourcesList(existingSources = [], incomingSources = [], canonicalJ
   const map = new Map();
   for (const src of [...existingSources, ...incomingSources]) {
     const normalized = createJobSource({ ...src, canonical_job_id: canonicalJobId });
-    const key = `${normalized.sourceType}|${normalized.atsProvider}|${normalized.externalJobId || normalized.requisitionId || canonicalizeJobUrl(normalized.sourceUrl)}`;
+    const key = `${normalized.provider}|${normalized.sourceType}|${normalized.externalJobId || normalized.requisitionId || canonicalizeJobUrl(normalized.sourceUrl)}`;
     const prev = map.get(key);
     map.set(
       key,
@@ -119,6 +119,20 @@ function mergeSourcesList(existingSources = [], incomingSources = [], canonicalJ
     );
   }
   return Array.from(map.values());
+}
+
+export function pickPreferredApplyUrl(existingJob = {}, incomingJob = {}, sources = []) {
+  const atsSrc = (sources || []).find(
+    (s) => (s.sourceClass === 'employer_ats' || s.sourceType === 'ats_public') && s.sourceUrl
+  );
+  if (atsSrc) return atsSrc.sourceUrl;
+  if (incomingJob.sourceType === 'ats_public' && incomingJob.officialApplicationUrl) {
+    return incomingJob.officialApplicationUrl;
+  }
+  if (existingJob.sourceType === 'ats_public' && existingJob.officialApplicationUrl) {
+    return existingJob.officialApplicationUrl;
+  }
+  return existingJob.officialApplicationUrl || incomingJob.officialApplicationUrl || existingJob.canonicalJobUrl || incomingJob.canonicalJobUrl || '';
 }
 
 /**
@@ -235,11 +249,13 @@ export function deduplicateJobsCanonical(jobs = []) {
     const mergedSources = mergeSourcesList(existing.sources || [], job.sources || [], canonicalId);
 
     const idx = canonicalList.indexOf(existing);
+    const preferredApplyUrl = pickPreferredApplyUrl(existing, job, mergedSources);
     canonicalList[idx] = {
       ...job,
       ...existing,
       id: existing.id || canonicalId,
       canonical_job_id: canonicalId,
+      officialApplicationUrl: preferredApplyUrl,
       sources: mergedSources,
       lastSeen: job.lastSeen || existing.lastSeen,
       lastChecked: job.lastChecked || existing.lastChecked,

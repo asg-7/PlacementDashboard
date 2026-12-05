@@ -390,6 +390,8 @@ export default function App() {
         return (
           <ConnectionsShellView
             state={state}
+            mutateState={mutateState}
+            addToast={addToast}
             companies={state.companies?.length ? state.companies : companiesSeed}
             sourceHealth={sourceHealthState}
             failedFetches={failedFetchesState}

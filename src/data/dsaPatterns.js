@@ -563,5 +563,24 @@ export const dsaPatternsData = [
         ]
       }
     ]
+  },
+  {
+    id: "matrix",
+    name: "Matrix",
+    color: "#38BDF8",
+    children: [
+      { id: "matrix-spiral", name: "Spiral & Diagonal Traversal", problems: [{ id: "nc-138", title: "Spiral Matrix", link: "https://leetcode.com/problems/spiral-matrix/" }] },
+      { id: "matrix-rotate", name: "In-place Rotation & Zeroes", problems: [{ id: "nc-137", title: "Rotate Image", link: "https://leetcode.com/problems/rotate-image/" }, { id: "nc-139", title: "Set Matrix Zeroes", link: "https://leetcode.com/problems/set-matrix-zeroes/" }] },
+      { id: "matrix-grid-bfs", name: "Grid BFS / Flood Fill", problems: [{ id: "nc-079", title: "Number of Islands", link: "https://leetcode.com/problems/number-of-islands/" }] }
+    ]
+  },
+  {
+    id: "math-number-theory",
+    name: "Math & Number Theory",
+    color: "#A78BFA",
+    children: [
+      { id: "math-gcd", name: "GCD & Fast Exponentiation", problems: [{ id: "nc-142", title: "Pow(x, n)", link: "https://leetcode.com/problems/powx-n/" }] },
+      { id: "math-digits", name: "Happy Number & Digits", problems: [{ id: "nc-140", title: "Happy Number", link: "https://leetcode.com/problems/happy-number/" }, { id: "nc-141", title: "Plus One", link: "https://leetcode.com/problems/plus-one/" }] }
+    ]
   }
 ];

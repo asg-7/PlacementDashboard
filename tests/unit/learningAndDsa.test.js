@@ -244,12 +244,12 @@ describe('Unit 08 — DSA pattern health, attempts history, revisions & playlist
     expect(computePlaylistProgress(manualPl.id, draft.playlistVideos).completedCount).toBe(1);
   });
 
-  it('covers all 16 PRD subjects, includes Python & C resources honestly, and keeps API key server-side', async () => {
-    expect(LEARNING_SUBJECTS).toHaveLength(16);
+  it('covers all 18 subjects (16 core + Web Development + AI/ML Engineering), includes Python & C resources honestly, and keeps API key server-side', async () => {
+    expect(LEARNING_SUBJECTS).toHaveLength(18);
     const draft = createInitialState();
     const added = mergeStarterRoadmapInDraft(draft);
-    expect(added).toBe(16);
-    expect(new Set(draft.learningItems.map((i) => i.category)).size).toBe(16);
+    expect(added).toBe(18);
+    expect(new Set(draft.learningItems.map((i) => i.category)).size).toBe(18);
 
     // Seed links include Python and C entries with honest unverified / link_pending status
     const names = seedLinks.resources.map((r) => r.name);

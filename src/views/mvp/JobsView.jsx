@@ -4,7 +4,8 @@ import RolePrepPanel from '../../components/shared/RolePrepPanel';
 import Top10JobsPanel from '../../components/shared/Top10JobsPanel';
 import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
 import { confirmExternalSubmissionInDraft } from '../../domain/applicationPipeline';
-import { createJob } from '../../domain/canonicalModel';
+import { createJob, createJobSource } from '../../domain/canonicalModel';
+import { findDuplicateMatch, pickPreferredApplyUrl } from '../../domain/jobDeduplication';
 import { PRD_ELIGIBILITY_LABELS, classifyJobEligibility } from '../../domain/jobClassifier';
 import {
   SALARY_CONFIDENCE_LABELS,
@@ -49,6 +50,32 @@ const ELIGIBILITY_RANK = {
 const ACTIONS_FETCH_URL =
   'https://github.com/asg-7/PlacementDashboard/actions/workflows/fetch-jobs.yml';
 
+const PROVIDER_LABELS = {
+  greenhouse: 'Greenhouse (Employer ATS)',
+  lever: 'Lever (Employer ATS)',
+  ashby: 'Ashby (Employer ATS)',
+  smartrecruiters: 'SmartRecruiters (Employer ATS)',
+  company_careers: 'Company Careers Page',
+  linkedin: 'LinkedIn',
+  naukri: 'Naukri',
+  glassdoor: 'Glassdoor',
+  internshala: 'Internshala',
+  unstop: 'Unstop',
+  indeed: 'Indeed',
+  reddit: 'Reddit post',
+  referral: 'Referral',
+  user_added: 'User-added',
+  other: 'Other'
+};
+
+function formatFoundOnLabel(src = {}) {
+  const base = PROVIDER_LABELS[src.provider] || src.provider || 'User-added';
+  if (src.provider === 'reddit' && src.subreddit) {
+    return `Reddit (${src.subreddit})`;
+  }
+  return base;
+}
+
 export default function JobsView({
   state,
   mutateState,
@@ -80,6 +107,9 @@ export default function JobsView({
 
   const emptyDraft = {
     url: '',
+    sourceUrl: '',
+    provider: 'user_added',
+    subreddit: '',
     company: '',
     title: '',
     description: '',
@@ -202,14 +232,26 @@ export default function JobsView({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const listingUrl = (draftJob.sourceUrl || draftJob.url || '').trim();
+    const applyUrl = (draftJob.url || draftJob.sourceUrl || '').trim();
+    const provider = draftJob.provider || 'user_added';
+    const sourceLabel =
+      draftJob.source.trim() ||
+      (provider === 'reddit' && draftJob.subreddit
+        ? `Reddit (${draftJob.subreddit})`
+        : PROVIDER_LABELS[provider] || 'Manual Capture');
+
     const newJob = createJob({
       id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       company: draftJob.company.trim(),
       title: draftJob.title.trim(),
-      officialApplicationUrl: draftJob.url.trim(),
-      canonicalJobUrl: draftJob.url.trim(),
+      officialApplicationUrl: applyUrl,
+      canonicalJobUrl: listingUrl || applyUrl,
+      sourceUrl: listingUrl || applyUrl,
+      provider,
+      subreddit: provider === 'reddit' ? draftJob.subreddit.trim() || 'r/developersIndia' : null,
       sourceType: draftJob.sourceType,
-      sourceIdentifier: draftJob.source.trim() || 'Manual Capture',
+      sourceIdentifier: sourceLabel,
       location: locationInfo.normalizedLocation,
       locationPriorityRank: locationInfo.priorityRank,
       workMode: draftJob.workMode,
@@ -251,8 +293,30 @@ export default function JobsView({
       nowIso
     });
 
+    let mergedIntoExisting = false;
     mutateState((draft) => {
-      draft.jobs.unshift(newJob);
+      const matchInfo = findDuplicateMatch(newJob, draft.jobs || []);
+      if (matchInfo && !matchInfo.uncertain) {
+        const existing = matchInfo.match;
+        const cid = existing.canonical_job_id || existing.id;
+        const existingSources = Array.isArray(existing.sources) ? existing.sources : [];
+        const incomingSources = Array.isArray(newJob.sources) ? newJob.sources : [];
+        const mergedSources = [...existingSources];
+        for (const incSrc of incomingSources) {
+          const dup = mergedSources.some(
+            (s) => s.provider === incSrc.provider && s.sourceUrl === incSrc.sourceUrl
+          );
+          if (!dup) {
+            mergedSources.push(createJobSource({ ...incSrc, canonical_job_id: cid }));
+          }
+        }
+        existing.sources = mergedSources;
+        existing.officialApplicationUrl = pickPreferredApplyUrl(existing, newJob, mergedSources);
+        existing.lastChecked = nowIso;
+        mergedIntoExisting = true;
+      } else {
+        draft.jobs.unshift(newJob);
+      }
     });
 
     setDraftJob(emptyDraft);
@@ -260,7 +324,9 @@ export default function JobsView({
     setParseConfidence('');
     setShowAddForm(false);
     addToast(
-      `Job captured (${evalResult.displayLabel})${storedJd.truncated ? ' — unsaved JD truncated to 15 KB' : ''}`,
+      mergedIntoExisting
+        ? `Linked ${PROVIDER_LABELS[provider] || provider} source onto existing canonical job ✓`
+        : `Job captured (${evalResult.displayLabel})${storedJd.truncated ? ' — unsaved JD truncated to 15 KB' : ''}`,
       'success'
     );
   };
@@ -475,7 +541,40 @@ export default function JobsView({
               )}
               {stale && <span className="mvp-badge mvp-badge-warn">stale (&gt;7d)</span>}
             </div>
-            <div className="mvp-muted-note">
+            {/* Explicit Source Provenance & Apply Link (Unit E) */}
+            <div className="mvp-elig-box" style={{ marginTop: '6px', padding: '6px 10px' }} data-testid={`job-sources-${job.id}`}>
+              <div>
+                <strong>Found on:</strong>{' '}
+                {(Array.isArray(job.sources) && job.sources.length > 0
+                  ? job.sources
+                  : [{ id: 'fallback', provider: job.sourceType === 'ats_public' ? 'company_careers' : 'user_added', sourceUrl: job.officialApplicationUrl, sourceClass: job.sourceType === 'ats_public' ? 'employer_ats' : 'user_provided', sourceStatus: job.verificationLevel === 'unverified' ? 'unverified' : 'verified' }]
+                ).map((src, sIdx) => (
+                  <span key={src.id || sIdx} style={{ marginRight: '8px' }}>
+                    <span className="mvp-badge mvp-badge-neutral">{formatFoundOnLabel(src)}</span>{' '}
+                    <span className="mvp-muted-note" style={{ fontSize: '11px' }}>
+                      [{src.sourceClass === 'employer_ats' ? 'Employer ATS' : src.sourceClass === 'third_party' ? '3rd-party discovery' : 'User-provided'} · {src.sourceStatus || 'unverified'}]
+                    </span>
+                    {src.sourceUrl && (
+                      <>
+                        {' '}
+                        <a href={src.sourceUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11px' }}>
+                          Source URL ↗
+                        </a>
+                      </>
+                    )}
+                  </span>
+                ))}
+              </div>
+              {job.officialApplicationUrl && (
+                <div style={{ marginTop: '2px', fontSize: '12px' }}>
+                  <strong>Apply at:</strong>{' '}
+                  <a href={job.officialApplicationUrl} target="_blank" rel="noreferrer">
+                    {job.officialApplicationUrl}
+                  </a>
+                </div>
+              )}
+            </div>
+            <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
               Source: <strong>{job.sourceType}</strong> ({job.sourceIdentifier}) · Lane:{' '}
               <strong>{job.roleFitResult || 'Other'}</strong> · Type: <strong>{job.employmentType}</strong> ·{' '}
               Location: {job.location || 'unknown'} ({job.workMode || 'unknown'}) ·{' '}
@@ -688,6 +787,37 @@ export default function JobsView({
           </div>
         </div>
 
+        {/* One-step Third-Party Board Capture Shortcuts (Unit E) */}
+        <div className="mvp-pill-row" style={{ marginTop: '8px' }} aria-label="Quick capture by job board">
+          <span className="mvp-muted-note" style={{ fontSize: '11px' }}>Quick capture:</span>
+          {[
+            { id: 'linkedin', label: '+ LinkedIn' },
+            { id: 'naukri', label: '+ Naukri' },
+            { id: 'glassdoor', label: '+ Glassdoor' },
+            { id: 'internshala', label: '+ Internshala' },
+            { id: 'unstop', label: '+ Unstop' },
+            { id: 'reddit', label: '+ Reddit' }
+          ].map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => {
+                setDraftJob({
+                  ...emptyDraft,
+                  provider: preset.id,
+                  source: PROVIDER_LABELS[preset.id] || preset.id,
+                  sourceType: 'manual_only'
+                });
+                setShowAddForm(true);
+              }}
+              data-testid={`quick-capture-${preset.id}`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
         <div className="mvp-pill-row" style={{ marginTop: '10px' }}>
           <button
             className={`btn btn-xs ${subTab === 'jobs' ? 'btn-primary' : 'btn-ghost'}`}
@@ -889,7 +1019,57 @@ export default function JobsView({
               />
             </label>
             <label className="mvp-field">
-              <span>Source</span>
+              <span>Found On (Source Provider)</span>
+              <select
+                name="provider"
+                value={draftJob.provider}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  setDraftJob({
+                    ...draftJob,
+                    provider: p,
+                    source: PROVIDER_LABELS[p] || 'Manual Capture'
+                  });
+                }}
+                data-testid="job-provider-select"
+              >
+                <option value="linkedin">LinkedIn (Manual capture)</option>
+                <option value="naukri">Naukri (Manual capture)</option>
+                <option value="glassdoor">Glassdoor (Manual capture)</option>
+                <option value="internshala">Internshala (Manual capture)</option>
+                <option value="unstop">Unstop (Manual capture)</option>
+                <option value="reddit">Reddit post (Manual capture)</option>
+                <option value="company_careers">Company Careers Page</option>
+                <option value="referral">Referral / Recruiter</option>
+                <option value="user_added">User-added</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            {draftJob.provider === 'reddit' && (
+              <label className="mvp-field">
+                <span>Subreddit</span>
+                <input
+                  name="subreddit"
+                  value={draftJob.subreddit}
+                  onChange={(e) => setDraftJob({ ...draftJob, subreddit: e.target.value })}
+                  placeholder="e.g. r/developersIndia"
+                  data-testid="job-subreddit-input"
+                />
+              </label>
+            )}
+            <label className="mvp-field">
+              <span>Source Listing URL (if different from Apply URL)</span>
+              <input
+                name="sourceUrl"
+                type="url"
+                value={draftJob.sourceUrl}
+                onChange={(e) => setDraftJob({ ...draftJob, sourceUrl: e.target.value })}
+                placeholder="https://www.linkedin.com/jobs/view/..."
+                data-testid="job-source-url-input"
+              />
+            </label>
+            <label className="mvp-field">
+              <span>Source Label</span>
               <input
                 name="source"
                 value={draftJob.source}

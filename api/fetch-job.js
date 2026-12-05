@@ -226,17 +226,134 @@ async function handleCheckResourceUrlMode(req, res) {
       ok,
       url: check.url,
       httpStatus: response.status,
-      verificationStatus: ok ? 'verified' : 'unreachable',
-      checkedAt: new Date().toISOString()
+      verificationStatus: ok ? 'verified' : 'broken',
+      method: 'http_check',
+      checkedAt: new Date().toISOString(),
+      error: ok ? undefined : `HTTP ${response.status}`
     });
   } catch (err) {
     return res.status(200).json({
       ok: false,
       url: check.url,
       httpStatus: null,
-      verificationStatus: 'unreachable',
+      verificationStatus: 'broken',
+      method: 'http_check',
       checkedAt: new Date().toISOString(),
       error: err?.message || 'Network check failed'
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleCheckResourceBatchMode(req, res) {
+  const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 40) : [];
+  const results = [];
+  for (const item of items) {
+    const rawUrl = item?.url || '';
+    const check = validatePublicJobUrl(rawUrl);
+    if (!check.ok) {
+      results.push({
+        id: item?.id || null,
+        url: rawUrl,
+        ok: false,
+        verificationStatus: rawUrl ? 'broken' : 'link_pending',
+        method: 'http_check',
+        checkedAt: new Date().toISOString(),
+        error: check.error
+      });
+      continue;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(check.url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'PlacementOS2027-ResourceCheck/1.0' }
+      });
+      results.push({
+        id: item?.id || null,
+        url: check.url,
+        ok: resp.ok,
+        httpStatus: resp.status,
+        verificationStatus: resp.ok ? 'verified' : 'broken',
+        method: 'http_check',
+        checkedAt: new Date().toISOString(),
+        error: resp.ok ? undefined : `HTTP ${resp.status}`
+      });
+    } catch (err) {
+      results.push({
+        id: item?.id || null,
+        url: check.url,
+        ok: false,
+        httpStatus: null,
+        verificationStatus: 'broken',
+        method: 'http_check',
+        checkedAt: new Date().toISOString(),
+        error: err?.message || 'Network check failed'
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return res.status(200).json({ ok: true, results });
+}
+
+async function handleResolveYoutubePlaylistMode(req, res) {
+  const query = String((req.method === 'POST' ? req.body?.query : req.query?.query) || '').trim();
+  const channelId = String((req.method === 'POST' ? req.body?.channelId : req.query?.channelId) || '').trim();
+  if (!query && !channelId) {
+    return res.status(400).json({ ok: false, error: 'Search query or channelId is required.' });
+  }
+  const apiKey = process.env.YOUTUBE_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      fallbackRequired: true,
+      reason: 'YOUTUBE_API_KEY_NOT_CONFIGURED',
+      error: 'YouTube Data API v3 server key (YOUTUBE_API_KEY) is not configured. Use fallback search URL or paste playlist URL.'
+    });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const apiUrl = channelId
+      ? `https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&maxResults=25&channelId=${encodeURIComponent(channelId)}&key=${encodeURIComponent(apiKey)}`
+      : `https://www.googleapis.com/youtube/v3/search?part=snippet&type=playlist&maxResults=10&q=${encodeURIComponent(query)}&key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(apiUrl, { signal: controller.signal });
+    if (!resp.ok) {
+      return res.status(resp.status === 403 ? 429 : 502).json({
+        ok: false,
+        fallbackRequired: true,
+        error: `YouTube Data API returned HTTP ${resp.status}`
+      });
+    }
+    const json = await resp.json();
+    const candidates = (json.items || []).map((item) => {
+      const pid = channelId ? item.id : item.id?.playlistId;
+      return {
+        playlistId: pid,
+        title: item.snippet?.title || '',
+        channel: item.snippet?.channelTitle || '',
+        url: pid ? `https://www.youtube.com/playlist?list=${pid}` : ''
+      };
+    }).filter((c) => c.playlistId);
+
+    const exact = candidates.filter((c) => c.title.toLowerCase() === query.toLowerCase());
+    return res.status(200).json({
+      ok: true,
+      exactMatch: exact.length === 1 ? exact[0] : null,
+      ambiguous: exact.length !== 1 && candidates.length > 0,
+      candidates,
+      checkedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      fallbackRequired: true,
+      error: err?.message || 'Unable to resolve YouTube playlist.'
     });
   } finally {
     clearTimeout(timer);
@@ -250,6 +367,12 @@ export default async function handler(req, res) {
   }
   if (mode === 'check_resource_url') {
     return handleCheckResourceUrlMode(req, res);
+  }
+  if (mode === 'check_resource_batch') {
+    return handleCheckResourceBatchMode(req, res);
+  }
+  if (mode === 'resolve_youtube_playlist') {
+    return handleResolveYoutubePlaylistMode(req, res);
   }
 
   const rawUrl = req.method === 'POST' ? req.body?.url : req.query?.url;
