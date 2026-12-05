@@ -6,6 +6,20 @@ import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDi
 import { confirmExternalSubmissionInDraft } from '../../domain/applicationPipeline';
 import { createJob, createJobSource } from '../../domain/canonicalModel';
 import { findDuplicateMatch, pickPreferredApplyUrl } from '../../domain/jobDeduplication';
+import {
+  DEFAULT_JOB_SEARCH_PROFILE,
+  DEFAULT_VERIFIED_CV_SUMMARY,
+  MATCH_CATEGORIES,
+  evaluateJobAgainstProfile
+} from '../../domain/jobIntelligence';
+import { mergeFeedSnapshotIntoState } from '../../domain/jobRefresh';
+import { discoverAllPermittedSources } from '../../integrations/sources/discoverAllSources';
+import { parseJobAlertEmailText } from '../../integrations/sources/emailAlerts';
+import {
+  evaluateJobWithLocalAi,
+  generateDraftsWithLocalAi,
+  runLocalBridgeScan
+} from '../../services/localAiBridge';
 import { PRD_ELIGIBILITY_LABELS, classifyJobEligibility } from '../../domain/jobClassifier';
 import {
   SALARY_CONFIDENCE_LABELS,
@@ -104,6 +118,25 @@ export default function JobsView({
   const [parseConfidence, setParseConfidence] = useState('');
   const [expandedJdIds, setExpandedJdIds] = useState({});
   const [benchmarkJobId, setBenchmarkJobId] = useState(null);
+  const [scanningJobs, setScanningJobs] = useState(false);
+  const [scanReport, setScanReport] = useState(null);
+  const [showAlertImporter, setShowAlertImporter] = useState(false);
+  const [alertImportText, setAlertImportText] = useState('');
+  const [alertProvider, setAlertProvider] = useState('auto');
+  const [matchCategoryFilter, setMatchCategoryFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [aiEvalByJobId, setAiEvalByJobId] = useState({});
+  const [aiDraftsByJobId, setAiDraftsByJobId] = useState({});
+  const [aiBusyJobId, setAiBusyJobId] = useState(null);
+
+  const searchProfile = useMemo(
+    () => ({ ...DEFAULT_JOB_SEARCH_PROFILE, ...(state.userPreferences?.jobSearchProfile || {}) }),
+    [state.userPreferences?.jobSearchProfile]
+  );
+  const cvProfile = useMemo(
+    () => ({ ...DEFAULT_VERIFIED_CV_SUMMARY, ...(state.userPreferences?.cvProfile || {}) }),
+    [state.userPreferences?.cvProfile]
+  );
 
   const emptyDraft = {
     url: '',
@@ -452,6 +485,21 @@ export default function JobsView({
     }
   };
 
+  const jobMatchMap = useMemo(() => {
+    const map = new Map();
+    for (const j of state.jobs || []) {
+      const jd = readJobDescription(j);
+      map.set(
+        j.id,
+        evaluateJobAgainstProfile(
+          { ...j, jobDescription: jd },
+          { profile: searchProfile, cvProfile, projects: state.projects || [], settings: state.settings }
+        )
+      );
+    }
+    return map;
+  }, [state.jobs, searchProfile, cvProfile, state.projects, state.settings]);
+
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = (state.jobs || []).filter((j) => {
@@ -460,6 +508,16 @@ export default function JobsView({
       if (eligibilityFilter !== 'all' && j.eligibilityResult !== eligibilityFilter) return false;
       if (verificationFilter !== 'all' && j.verificationLevel !== verificationFilter) return false;
       if (salaryFilter !== 'all' && j.salaryStatus !== salaryFilter) return false;
+      const m = jobMatchMap.get(j.id);
+      if (matchCategoryFilter !== 'all' && m?.matchCategory !== matchCategoryFilter) return false;
+      if (cityFilter !== 'all') {
+        const cities = m?.normalizedLocation?.cities || [];
+        if (cityFilter === 'remote') {
+          if (!m?.normalizedLocation?.isRemote) return false;
+        } else if (!cities.some((c) => c.toLowerCase() === cityFilter.toLowerCase())) {
+          return false;
+        }
+      }
       if (q) {
         const hay = `${j.company} ${j.title} ${j.location} ${j.notes || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -484,7 +542,78 @@ export default function JobsView({
       const bVer = VERIFICATION_RANK[b.verificationLevel] ?? 3;
       return aVer - bVer;
     });
-  }, [state.jobs, employmentFilter, laneFilter, eligibilityFilter, verificationFilter, salaryFilter, search]);
+  }, [state.jobs, employmentFilter, laneFilter, eligibilityFilter, verificationFilter, salaryFilter, matchCategoryFilter, cityFilter, jobMatchMap, search]);
+
+  const handleScanForJobs = async () => {
+    setScanningJobs(true);
+    try {
+      let scan = await runLocalBridgeScan({ includeAts: true, includeYc: true, includeReddit: false });
+      if (!scan.ok && scan.bridgeOffline) {
+        scan = await discoverAllPermittedSources({
+          companies: state.companies || [],
+          includeAts: true,
+          includeYc: true,
+          includeReddit: false,
+          settings: state.settings
+        });
+      }
+      const discoveredJobs = Array.isArray(scan.jobs) ? scan.jobs : [];
+      let reportRef = null;
+      mutateState((draft) => {
+        const merged = mergeFeedSnapshotIntoState(
+          draft,
+          { jobs: discoveredJobs, lastSuccessfulRefresh: scan.scannedAt },
+          null,
+          { trigger: 'ai_scanner' }
+        );
+        Object.assign(draft, merged.nextState);
+        reportRef = merged.refreshRun;
+      });
+      setScanReport({
+        scannedAt: scan.scannedAt || new Date().toISOString(),
+        retrievedTotal: scan.retrievedTotal ?? discoveredJobs.length,
+        duplicatesLinked: scan.duplicatesLinked ?? reportRef?.counts?.duplicatesLinked ?? 0,
+        newCount: reportRef?.counts?.new ?? 0,
+        sourceReports: scan.sourceReports || []
+      });
+      addToast(
+        `Scan complete: ${discoveredJobs.length} canonical jobs evaluated (+${reportRef?.counts?.new || 0} new) ✓`,
+        'success'
+      );
+    } finally {
+      setScanningJobs(false);
+    }
+  };
+
+  const handleImportJobAlerts = (e) => {
+    e.preventDefault();
+    const res = parseJobAlertEmailText(alertImportText, {
+      provider: alertProvider,
+      settings: state.settings
+    });
+    if (!res.ok) {
+      addToast(res.error || 'Could not parse alert text.', 'warning');
+      return;
+    }
+    let added = 0;
+    let linked = 0;
+    mutateState((draft) => {
+      for (const job of res.jobs) {
+        const match = findDuplicateMatch(job, draft.jobs || []);
+        if (match && !match.uncertain) {
+          const existing = match.match;
+          existing.sources = [...(existing.sources || []), ...(job.sources || [])];
+          linked += 1;
+        } else {
+          draft.jobs.unshift(job);
+          added += 1;
+        }
+      }
+    });
+    setAlertImportText('');
+    setShowAlertImporter(false);
+    addToast(`Imported ${added} job(s) from alerts (${linked} duplicate sources linked) ✓`, 'success');
+  };
 
   const closedJobs = filteredJobs.filter(
     (j) => j.activeStatus === 'Closed' || j.activeStatus === 'Expired'
@@ -512,6 +641,9 @@ export default function JobsView({
     const jdText = readJobDescription(job);
     const stale = isJobVerificationStale(job.lastChecked);
     const expanded = Boolean(expandedJdIds[job.id]);
+    const matchEval = jobMatchMap.get(job.id);
+    const aiEval = aiEvalByJobId[job.id];
+    const aiDrafts = aiDraftsByJobId[job.id];
     const recruiterCtcMsg =
       'Thank you for sharing this opportunity. Could you please confirm the expected CTC range and whether the position is open to 2027 graduates?';
     const unclearEligMsg = `Hi [Name], I am a final-year B.Tech Electronics and Computer Science student graduating in 2027. I noticed the ${job.title} opening at ${job.company}. The job description mentions ${job.matchedJdText || '[exact eligibility wording]'}. Could you please confirm whether 2027 graduates are eligible to apply and whether joining can be after graduation? Thank you.`;
@@ -697,23 +829,124 @@ export default function JobsView({
               Copy Unclear Eligibility Message
             </button>
           )}
-          <button
-            className="btn btn-ghost btn-xs"
-            onClick={() => setBenchmarkJobId(benchmarkJobId === job.id ? null : job.id)}
-          >
-            {job.benchmarkNote ? 'Edit Benchmark Note' : '+ Benchmark Note'}
-          </button>
-          {jdText && (
-            <button
-              className="btn btn-ghost btn-xs"
-              onClick={() =>
-                setExpandedJdIds((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
-              }
-            >
-              {expanded ? 'Hide JD' : 'View JD'}
-            </button>
-          )}
-        </div>
+              <button
+                className="btn btn-ghost btn-xs"
+                onClick={() => setBenchmarkJobId(benchmarkJobId === job.id ? null : job.id)}
+              >
+                {job.benchmarkNote ? 'Edit Benchmark Note' : '+ Benchmark Note'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={aiBusyJobId === job.id}
+                onClick={async () => {
+                  setAiBusyJobId(job.id);
+                  const res = await evaluateJobWithLocalAi(
+                    { ...job, jobDescription: jdText },
+                    { profile: searchProfile, cvProfile, projects: state.projects || [] }
+                  );
+                  setAiEvalByJobId((prev) => ({ ...prev, [job.id]: res }));
+                  setAiBusyJobId(null);
+                }}
+                data-testid={`job-ai-eval-${job.id}`}
+              >
+                {aiBusyJobId === job.id
+                  ? 'Evaluating...'
+                  : `AI Match (${matchEval?.matchScore ?? 0}/100 · ${matchEval?.matchCategory || 'Review'})`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={aiBusyJobId === job.id}
+                onClick={async () => {
+                  setAiBusyJobId(job.id);
+                  const res = await generateDraftsWithLocalAi(
+                    { ...job, jobDescription: jdText },
+                    { cvProfile, projects: state.projects || [] }
+                  );
+                  setAiDraftsByJobId((prev) => ({ ...prev, [job.id]: res }));
+                  setAiBusyJobId(null);
+                }}
+                data-testid={`job-ai-draft-${job.id}`}
+              >
+                Draft CV / Cover Letter
+              </button>
+              {jdText && (
+                <button
+                  className="btn btn-ghost btn-xs"
+                  onClick={() =>
+                    setExpandedJdIds((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
+                  }
+                >
+                  {expanded ? 'Hide JD' : 'View JD'}
+                </button>
+              )}
+            </div>
+
+            {matchEval && (
+              <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '11px' }} data-testid={`job-match-summary-${job.id}`}>
+                <strong>Match Score: {matchEval.matchScore}/100 ({matchEval.matchCategory} · {matchEval.recommendation})</strong>
+                {' — '}Role {matchEval.breakdown.roleRelevance}/25 · Skills {matchEval.breakdown.skillsMatch}/25 · Elig {matchEval.breakdown.fresherEligibility}/20 · Loc {matchEval.breakdown.locationFit}/10 · Sal {matchEval.breakdown.salaryFit}/10 · Proj {matchEval.breakdown.projectRelevance}/10
+                {matchEval.matchedSkills.length > 0 ? ` · Matched: ${matchEval.matchedSkills.join(', ')}` : ''}
+                {matchEval.missingSkills.length > 0 ? ` · Missing: ${matchEval.missingSkills.slice(0, 5).join(', ')}` : ''}
+              </div>
+            )}
+
+            {aiEval && (
+              <div className="mvp-elig-box" style={{ marginTop: '8px' }} data-testid={`job-ai-eval-panel-${job.id}`}>
+                <div className="card-header-row">
+                  <strong>
+                    Evaluation ({aiEval.mode === 'ollama' ? 'Local Ollama qwen3.5:4b' : 'Deterministic JS Fallback'})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setAiEvalByJobId((p) => { const n = { ...p }; delete n[job.id]; return n; })}
+                  >
+                    Close
+                  </button>
+                </div>
+                {aiEval.warning && <div className="mvp-muted-note" style={{ color: 'var(--amber)' }}>{aiEval.warning}</div>}
+                <ul className="mvp-task-list" style={{ marginTop: '4px' }}>
+                  {(aiEval.aiInsights?.whyMatches || aiEval.evaluation?.reasons || []).map((r, i) => (
+                    <li key={i} style={{ fontSize: '12px' }}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {aiDrafts && (
+              <div className="mvp-elig-box" style={{ marginTop: '8px' }} data-testid={`job-ai-draft-panel-${job.id}`}>
+                <div className="card-header-row">
+                  <strong>
+                    Application Drafts ({aiDrafts.mode === 'ollama' ? 'Local Ollama' : 'Deterministic Draft'}) — Review Before Sending
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setAiDraftsByJobId((p) => { const n = { ...p }; delete n[job.id]; return n; })}
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                  <strong>CV Focus Bullets:</strong>
+                  <ul className="mvp-task-list">
+                    {(aiDrafts.drafts?.cvFocusBullets || []).map((b, i) => (
+                      <li key={i} style={{ fontSize: '12px' }}>{b}</li>
+                    ))}
+                  </ul>
+                </div>
+                <pre className="mvp-jd-preview" style={{ marginTop: '6px' }}>
+                  {aiDrafts.drafts?.coverLetterDraft || ''}
+                </pre>
+                {aiDrafts.drafts?.outreachDraft && (
+                  <div className="mvp-muted-note" style={{ marginTop: '6px' }}>
+                    <strong>Outreach Draft:</strong> {aiDrafts.drafts.outreachDraft}
+                  </div>
+                )}
+              </div>
+            )}
 
         {job.benchmarkNote && (
           <div className="mvp-benchmark-box">
@@ -757,6 +990,23 @@ export default function JobsView({
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleScanForJobs}
+              disabled={scanningJobs || refreshingFeed}
+              data-testid="scan-jobs-btn"
+            >
+              {scanningJobs ? 'Scanning Sources...' : 'Scan for Jobs'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setShowAlertImporter(!showAlertImporter)}
+              data-testid="toggle-alert-importer-btn"
+            >
+              {showAlertImporter ? 'Close Alert Import' : 'Import Alert Emails'}
+            </button>
             <a
               className="btn btn-ghost btn-xs"
               href={ACTIONS_FETCH_URL}
@@ -781,7 +1031,7 @@ export default function JobsView({
                 Re-evaluate Eligibility
               </button>
             )}
-            <button className="btn btn-primary btn-sm" onClick={() => setShowAddForm(!showAddForm)}>
+            <button className="btn btn-ghost btn-sm" onClick={() => setShowAddForm(!showAddForm)}>
               {showAddForm ? 'Close Capture Form' : '+ Add Job'}
             </button>
           </div>
@@ -845,6 +1095,57 @@ export default function JobsView({
           </button>
         </div>
       </div>
+
+      {scanReport && (
+        <div className="card" data-testid="scan-report-drawer">
+          <div className="card-header-row">
+            <strong>
+              Scan Complete ({scanReport.scannedAt.slice(0, 16).replace('T', ' ')}) — {scanReport.retrievedTotal} retrieved · +{scanReport.newCount} new · {scanReport.duplicatesLinked} duplicates merged
+            </strong>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setScanReport(null)}>
+              Dismiss
+            </button>
+          </div>
+          {scanReport.sourceReports?.length > 0 && (
+            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '11px' }}>
+              {scanReport.sourceReports
+                .slice(0, 10)
+                .map((sr) => `${sr.sourceName}: ${sr.operationalStatus} (${sr.filteredCount ?? sr.retrievedCount ?? 0})`)
+                .join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showAlertImporter && (
+        <form className="card" onSubmit={handleImportJobAlerts} data-testid="alert-import-panel">
+          <h3>Import Job-Alert Emails (LinkedIn, Naukri, Instahyre, Wellfound, Hirist)</h3>
+          <p className="mvp-muted-note">
+            Paste one or more alert blocks separated by a blank line. We extract title, company, city, salary, and link with exact source provenance without scraping login-gated accounts.
+          </p>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+            <select value={alertProvider} onChange={(e) => setAlertProvider(e.target.value)}>
+              <option value="auto">Auto-detect portal</option>
+              <option value="linkedin">LinkedIn Alert</option>
+              <option value="naukri">Naukri Alert</option>
+              <option value="instahyre">Instahyre Alert</option>
+              <option value="wellfound">Wellfound Alert</option>
+              <option value="hirist">Hirist.tech Alert</option>
+            </select>
+            <button type="submit" className="btn btn-primary btn-xs" data-testid="alert-import-submit-btn">
+              Parse &amp; Import Alerts
+            </button>
+          </div>
+          <textarea
+            rows={4}
+            style={{ width: '100%', marginTop: '8px' }}
+            value={alertImportText}
+            onChange={(e) => setAlertImportText(e.target.value)}
+            placeholder={'Junior Data Scientist at Example AI - Bengaluru · 8-12 LPA\nhttps://www.naukri.com/job-listings-123\n\nData Analyst at Sample Corp - Hyderabad\nhttps://www.instahyre.com/job-456'}
+            data-testid="alert-import-textarea"
+          />
+        </form>
+      )}
 
       {showAddForm && (
         <form onSubmit={handleCreateJob} className="card mvp-capture-form" data-testid="manual-job-form">
@@ -1213,6 +1514,19 @@ export default function JobsView({
                 ))}
                 <option value="disclosed">disclosed</option>
                 <option value="unknown">unknown</option>
+              </select>
+              <select value={matchCategoryFilter} onChange={(e) => setMatchCategoryFilter(e.target.value)} aria-label="Filter by AI Match Category">
+                <option value="all">All Match Tiers</option>
+                {MATCH_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+              <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)} aria-label="Filter by City">
+                <option value="all">All Cities</option>
+                {['Bengaluru', 'Hyderabad', 'Pune', 'Mumbai', 'Gurugram', 'Noida', 'Chennai', 'Kolkata'].map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+                <option value="remote">Remote</option>
               </select>
             </div>
           </div>

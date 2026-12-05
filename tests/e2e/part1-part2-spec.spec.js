@@ -79,4 +79,29 @@ test.describe('Part 1 & Part 2 End-to-End Acceptance Flows (Desktop & Mobile)', 
     await page.getByTestId('nav-learning').click();
     await expect(page.getByTestId('creator-playlists-directory')).toBeVisible();
   });
+
+  test('supports Local AI status/profile settings, Alert Email import, and AI Match/Drafts in Jobs', async ({ page }) => {
+    await page.goto('/');
+
+    // Settings: Local AI & Job Search Profile
+    await page.getByTestId('nav-settings').click();
+    await expect(page.getByTestId('settings-local-ai-card')).toBeVisible();
+    await expect(page.getByTestId('settings-job-search-profile')).toBeVisible();
+    await page.getByTestId('check-ollama-status-btn').click();
+    await expect(page.getByTestId('ollama-status-box')).toBeVisible();
+
+    // Jobs: Import Alert Emails -> Evaluate deterministic match & draft CV/Cover Letter
+    await page.getByTestId('nav-jobs').click();
+    await page.getByTestId('toggle-alert-importer-btn').click();
+    await page
+      .getByTestId('alert-import-textarea')
+      .fill('Junior Data Scientist at QuantAI - Bengaluru · 8-12 LPA\nhttps://www.naukri.com/job-listings-quantai-1');
+    await page.getByTestId('alert-import-submit-btn').click();
+
+    const quantCard = page.locator('[data-testid^="job-card-"]', { hasText: 'QuantAI' }).first();
+    await expect(quantCard).toBeVisible();
+    await expect(quantCard.locator('[data-testid^="job-match-summary-"]')).toContainText('/100');
+    await quantCard.locator('[data-testid^="job-ai-draft-"]').click();
+    await expect(quantCard.locator('[data-testid^="job-ai-draft-panel-"]')).toContainText('Review Before Sending');
+  });
 });

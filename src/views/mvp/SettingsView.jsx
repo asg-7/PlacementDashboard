@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { ConfirmDialog, StateBanner } from '../../components/shared/StatePatterns';
 import {
+  DEFAULT_JOB_SEARCH_PROFILE,
+  DEFAULT_VERIFIED_CV_SUMMARY,
+  TARGET_ROLE_OPTIONS
+} from '../../domain/jobIntelligence';
+import { LOCAL_BRIDGE_URL, getLocalAiStatus, isDeployedHttpsOrigin } from '../../services/localAiBridge';
+import {
   commitBackupRestore,
   previewRestoreBackup
 } from '../../services/dataAccess';
@@ -31,8 +37,18 @@ export default function SettingsView({
   const [importReport, setImportReport] = useState(null);
   const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
   const [confirmPruneOpen, setConfirmPruneOpen] = useState(false);
+  const [aiStatusInfo, setAiStatusInfo] = useState(null);
+  const [checkingAi, setCheckingAi] = useState(false);
   const storageStats = estimateLocalStorageUsage();
   const s = state.settings || {};
+  const jobSearchProfile = {
+    ...DEFAULT_JOB_SEARCH_PROFILE,
+    ...(state.userPreferences?.jobSearchProfile || {})
+  };
+  const cvProfile = {
+    ...DEFAULT_VERIFIED_CV_SUMMARY,
+    ...(state.userPreferences?.cvProfile || {})
+  };
 
   const handleToggleLane = (lane) => {
     mutateState((draft) => {
@@ -646,6 +662,257 @@ export default function SettingsView({
               </button>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* LOCAL AI (OLLAMA) & MASTER CV PROFILE */}
+      <div className="card" data-testid="settings-local-ai-card">
+        <div className="card-header-row">
+          <div>
+            <h2>Free Local AI (Ollama) &amp; Verified Master CV</h2>
+            <p className="mvp-muted-note">
+              Zero mandatory API keys or subscriptions. Recommended setup for 16 GB RAM: Ollama + <code>qwen3.5:4b</code> via local bridge (<code>{LOCAL_BRIDGE_URL}</code>). Deterministic JS matching works even when Ollama is stopped.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-xs"
+            disabled={checkingAi}
+            onClick={async () => {
+              setCheckingAi(true);
+              const res = await getLocalAiStatus();
+              setAiStatusInfo(res);
+              setCheckingAi(false);
+            }}
+            data-testid="check-ollama-status-btn"
+          >
+            {checkingAi ? 'Checking...' : 'Check Ollama Status'}
+          </button>
+        </div>
+
+        {isDeployedHttpsOrigin() && (
+          <StateBanner
+            tone="info"
+            title="Hosted HTTPS Mode vs Local AI Mode"
+            message="Vercel cannot run Ollama on its servers. For local AI evaluation and CV drafting, open Placement OS locally (npm run dev + npm run bridge). Deterministic scoring and public feeds continue working on Vercel."
+          />
+        )}
+
+        {aiStatusInfo && (
+          <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid="ollama-status-box">
+            <strong>Status:</strong>{' '}
+            <span className={`mvp-badge mvp-badge-${aiStatusInfo.ok ? 'likely_eligible' : aiStatusInfo.status === 'model_missing' || aiStatusInfo.status === 'stopped' ? 'warn' : 'neutral'}`}>
+              {aiStatusInfo.status}
+            </span>{' '}
+            · Model: <code>{aiStatusInfo.model || 'qwen3.5:4b'}</code>
+            <div className="mvp-muted-note" style={{ marginTop: '4px' }}>{aiStatusInfo.message}</div>
+          </div>
+        )}
+
+        <div className="mvp-form-grid" style={{ marginTop: '12px' }}>
+          <label className="mvp-field">
+            <span>Candidate Name</span>
+            <input
+              value={cvProfile.fullName || ''}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.cvProfile = { ...cvProfile, fullName: e.target.value };
+                })
+              }
+            />
+          </label>
+          <label className="mvp-field">
+            <span>Verified Education Line</span>
+            <input
+              value={cvProfile.education || ''}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.cvProfile = { ...cvProfile, education: e.target.value };
+                })
+              }
+            />
+          </label>
+          <label className="mvp-field" style={{ gridColumn: '1 / -1' }}>
+            <span>Verified Skills (comma-separated — AI never invents unlisted skills)</span>
+            <input
+              value={(cvProfile.verifiedSkills || []).join(', ')}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.cvProfile = {
+                    ...cvProfile,
+                    verifiedSkills: e.target.value.split(',').map((x) => x.trim()).filter(Boolean)
+                  };
+                })
+              }
+              data-testid="cv-skills-input"
+            />
+          </label>
+          <label className="mvp-field" style={{ gridColumn: '1 / -1' }}>
+            <span>Verified Experience &amp; Internships (one per line)</span>
+            <textarea
+              rows={3}
+              value={(cvProfile.verifiedExperience || []).join('\n')}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.cvProfile = {
+                    ...cvProfile,
+                    verifiedExperience: e.target.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+                  };
+                })
+              }
+            />
+          </label>
+        </div>
+        <div style={{ marginTop: '8px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <label className="btn btn-ghost btn-xs" style={{ cursor: 'pointer' }}>
+            Upload Local CV Text (.txt/.md)
+            <input
+              type="file"
+              accept=".txt,.md"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                  const text = String(ev.target?.result || '').slice(0, 15000);
+                  mutateState((d) => {
+                    if (!d.userPreferences) d.userPreferences = {};
+                    d.userPreferences.cvProfile = { ...cvProfile, rawText: text };
+                  });
+                  addToast('Loaded local CV text into browser profile (never committed to GitHub) ✓', 'success');
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <span className="mvp-muted-note" style={{ fontSize: '11px' }}>
+            CV data stays in localStorage / local bridge `private/cv/` only — never sent to OpenAI or committed to Git.
+          </span>
+        </div>
+      </div>
+
+      {/* JOB SEARCH PROFILE (CITIES, SALARY, TARGET ROLES) */}
+      <div className="card" data-testid="settings-job-search-profile">
+        <h2>AI &amp; Scanner Job Search Profile</h2>
+        <p className="mvp-muted-note">
+          Controls deterministic hard eligibility and 100-point match scoring across Bengaluru, Hyderabad, Pune, Mumbai, ₹6–15 LPA, and fresher roles.
+        </p>
+        <div className="mvp-form-grid" style={{ marginTop: '10px' }}>
+          <label className="mvp-field">
+            <span>Min Salary (₹ LPA)</span>
+            <input
+              type="number"
+              min="0"
+              value={jobSearchProfile.minSalaryLpa ?? 6}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.jobSearchProfile = {
+                    ...jobSearchProfile,
+                    minSalaryLpa: Number(e.target.value) || 0
+                  };
+                })
+              }
+              data-testid="search-profile-min-lpa"
+            />
+          </label>
+          <label className="mvp-field">
+            <span>Max Salary Target (₹ LPA)</span>
+            <input
+              type="number"
+              min="1"
+              value={jobSearchProfile.maxSalaryLpa ?? 15}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.jobSearchProfile = {
+                    ...jobSearchProfile,
+                    maxSalaryLpa: Number(e.target.value) || 15
+                  };
+                })
+              }
+            />
+          </label>
+          <label className="mvp-field">
+            <span>Max Experience Required (Years)</span>
+            <input
+              type="number"
+              min="0"
+              max="5"
+              value={jobSearchProfile.experienceMaxYears ?? 2}
+              onChange={(e) =>
+                mutateState((d) => {
+                  if (!d.userPreferences) d.userPreferences = {};
+                  d.userPreferences.jobSearchProfile = {
+                    ...jobSearchProfile,
+                    experienceMaxYears: Math.max(0, Number(e.target.value) || 0)
+                  };
+                })
+              }
+            />
+          </label>
+        </div>
+
+        <div style={{ marginTop: '10px' }}>
+          <div style={{ fontWeight: 600, fontSize: '12px', marginBottom: '6px' }}>Preferred Cities</div>
+          <div className="mvp-pill-row">
+            {['Bengaluru', 'Hyderabad', 'Pune', 'Mumbai', 'Gurugram', 'Noida', 'Delhi', 'Chennai', 'Kolkata', 'Bhubaneswar'].map((city) => {
+              const active = (jobSearchProfile.preferredCities || []).includes(city);
+              return (
+                <button
+                  key={city}
+                  type="button"
+                  className={`btn btn-xs ${active ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() =>
+                    mutateState((d) => {
+                      if (!d.userPreferences) d.userPreferences = {};
+                      const cur = jobSearchProfile.preferredCities || [];
+                      d.userPreferences.jobSearchProfile = {
+                        ...jobSearchProfile,
+                        preferredCities: active ? cur.filter((c) => c !== city) : [...cur, city]
+                      };
+                    })
+                  }
+                >
+                  {active ? `✓ ${city}` : city}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div style={{ marginTop: '10px' }}>
+          <div style={{ fontWeight: 600, fontSize: '12px', marginBottom: '6px' }}>Target Roles ({(jobSearchProfile.targetRoles || []).length})</div>
+          <div className="mvp-pill-row">
+            {TARGET_ROLE_OPTIONS.map((role) => {
+              const active = (jobSearchProfile.targetRoles || []).includes(role);
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  className={`btn btn-xs ${active ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() =>
+                    mutateState((d) => {
+                      if (!d.userPreferences) d.userPreferences = {};
+                      const cur = jobSearchProfile.targetRoles || [];
+                      d.userPreferences.jobSearchProfile = {
+                        ...jobSearchProfile,
+                        targetRoles: active ? cur.filter((r) => r !== role) : [...cur, role]
+                      };
+                    })
+                  }
+                >
+                  {active ? `✓ ${role}` : role}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

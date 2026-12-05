@@ -1,3 +1,5 @@
+import { DEFAULT_JOB_SEARCH_PROFILE } from './jobIntelligence.js';
+
 export const SCHEMA_VERSION = '2027.4';
 export const SUPPORTED_SCHEMA_VERSIONS = ['2027.1', '2027.2', '2027.3', '2027.4'];
 
@@ -844,6 +846,10 @@ export function createUserPreferences(input = {}) {
     sqlWeakThresholdPct: Number(input.sqlWeakThresholdPct) || 50,
     targetRoles: Array.isArray(input.targetRoles) ? [...input.targetRoles] : [],
     preferredVideoLanguage: input.preferredVideoLanguage || 'both',
+    jobSearchProfile: {
+      ...DEFAULT_JOB_SEARCH_PROFILE,
+      ...(input.jobSearchProfile || {})
+    },
     dsaProfiles: {
       leetcode: input.dsaProfiles?.leetcode || '',
       hackerrank: input.dsaProfiles?.hackerrank || '',

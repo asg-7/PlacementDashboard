@@ -20,6 +20,14 @@ dist-ssr
 eligibility-real-jds.private.json
 placement-os-*.json
 backups/
+private/
+cv/
+generated-applications/
+local-scans/
+*.cv.json
+*.cv.md
+*.pdf
+*.docx
 
 # Test outputs
 test-results/
