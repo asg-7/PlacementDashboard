@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import OutreachView from './OutreachView';
 import {
   ACTIVE_PROCESS_STATUSES,
   APPLICATION_STATUSES,
@@ -29,10 +30,61 @@ import {
 } from '../../domain/applicationPipeline';
 import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
 
-export default function ApplicationsView({ state, mutateState, addToast, onExportJson, downloadTextFile }) {
+const KANBAN_COLUMNS = [
+  {
+    id: 'saved',
+    label: 'Saved',
+    statuses: new Set(['Saved', 'Discovered', 'To review', 'Verified', 'Ready to apply', 'Referral Requested'])
+  },
+  {
+    id: 'applied',
+    label: 'Applied',
+    statuses: new Set(['Applied'])
+  },
+  {
+    id: 'assessment',
+    label: 'Assessment',
+    statuses: new Set(['Assessment', 'OA Scheduled', 'OA Completed'])
+  },
+  {
+    id: 'interview',
+    label: 'Interview',
+    statuses: new Set(['Technical interview', 'Technical Interview', 'Managerial Interview', 'HR / final round', 'HR'])
+  },
+  {
+    id: 'offer_terminal',
+    label: 'Offer / Terminal',
+    statuses: new Set(['Offer', 'Accepted', 'Rejected', 'Withdrawn', 'Closed', 'No response', 'Expired'])
+  }
+];
+
+export default function ApplicationsView({
+  state,
+  mutateState,
+  addToast,
+  onExportJson,
+  downloadTextFile,
+  onNavigate,
+  initialTab = 'pipeline'
+}) {
+  const [activeTab, setActiveTab] = useState(initialTab === 'outreach' ? 'outreach' : initialTab === 'offers' ? 'offers' : 'pipeline');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [showArchived, setShowArchived] = useState(false);
+
+  useEffect(() => {
+    if (initialTab === 'outreach') setActiveTab('outreach');
+    else if (initialTab === 'offers') setActiveTab('offers');
+    else if (initialTab === 'pipeline') setActiveTab('pipeline');
+  }, [initialTab]);
+
+  const viewMode = state?.userPreferences?.applicationsViewMode || 'kanban';
+  const setViewMode = (mode) => {
+    mutateState((draft) => {
+      if (!draft.userPreferences) draft.userPreferences = {};
+      draft.userPreferences.applicationsViewMode = mode;
+    });
+  };
   const [editingApp, setEditingApp] = useState(null);
   const [showCsvPanel, setShowCsvPanel] = useState(false);
   const [csvMatrix, setCsvMatrix] = useState([]);
@@ -291,170 +343,223 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
     addToast('Offer details saved ✓', 'success');
   };
 
+  const renderOffersPanel = () => (
+    <div className="card mvp-offer-card" data-testid="offer-workflow-banner">
+      <div className="card-header-row">
+        <div>
+          <h3>Offer-Received Workflow ({offers.length} Offer{offers.length > 1 ? 's' : ''})</h3>
+          <p className="mvp-muted-note">
+            Other active processes and your study planner remain untouched unless you choose to adjust them.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <label style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            Pause new apps for
+            <input
+              type="number"
+              min="1"
+              max="90"
+              value={pauseDaysInput}
+              onChange={(e) => setPauseDaysInput(e.target.value)}
+              style={{ width: '60px' }}
+            />
+            days
+          </label>
+          <button
+            className="btn btn-primary btn-xs"
+            onClick={() => {
+              const days = Math.max(1, Number(pauseDaysInput) || 7);
+              const until = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+              mutateState((draft) => {
+                draft.meta.pauseApplicationsUntil = until;
+              });
+              addToast(`New applications paused until ${until}`, 'success');
+            }}
+          >
+            Pause New Applications
+          </button>
+          {state.meta?.pauseApplicationsUntil && (
+            <span className="mvp-badge mvp-badge-likely_eligible">
+              Paused until {state.meta.pauseApplicationsUntil}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="mvp-grid-2" style={{ marginTop: '12px' }}>
+        <div>
+          <h4>Offer Comparison Details</h4>
+          {offers.map((offer) => (
+            <div key={offer.id} className="mvp-offer-item">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>{offer.company} — {offer.role}</strong>
+                <button
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => setEditingOfferId(editingOfferId === offer.id ? null : offer.id)}
+                >
+                  {editingOfferId === offer.id ? 'Close' : 'Record Offer Terms'}
+                </button>
+              </div>
+              {offer.offerDetails ? (
+                <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                  CTC: <strong>{offer.offerDetails.ctc || '—'}</strong> · Fixed: {offer.offerDetails.fixedPay || '—'} ·
+                  Variable: {offer.offerDetails.variablePay || '—'} · Joining Bonus: {offer.offerDetails.joiningBonus || '—'} ·
+                  Equity: {offer.offerDetails.equity || '—'} · Joining: {offer.offerDetails.joiningDate || '—'} ·
+                  Location: {offer.offerDetails.location || '—'} ({offer.offerDetails.workMode || 'unknown'}) ·
+                  Bond: {offer.offerDetails.bondAgreement || 'None'} · Probation: {offer.offerDetails.probation || '—'} ·
+                  Reply by: {offer.offerDetails.responseDeadline || '—'}
+                </div>
+              ) : (
+                <div className="mvp-muted-note">No compensation/deadline breakdown recorded yet.</div>
+              )}
+
+              {editingOfferId === offer.id && (
+                <form onSubmit={(e) => handleSaveOfferDetails(e, offer.id)} className="mvp-form-grid" style={{ marginTop: '8px' }}>
+                  <input name="fixedPay" placeholder="Fixed base pay (e.g. ₹8.5 LPA)" defaultValue={offer.offerDetails?.fixedPay || ''} />
+                  <input name="variablePay" placeholder="Variable pay" defaultValue={offer.offerDetails?.variablePay || ''} />
+                  <input name="joiningBonus" placeholder="Joining bonus" defaultValue={offer.offerDetails?.joiningBonus || ''} />
+                  <input name="equity" placeholder="Equity / ESOP" defaultValue={offer.offerDetails?.equity || ''} />
+                  <input name="ctc" placeholder="Headline CTC (≠ take-home)" defaultValue={offer.offerDetails?.ctc || ''} />
+                  <input name="location" placeholder="Location" defaultValue={offer.offerDetails?.location || offer.location || ''} />
+                  <select name="workMode" defaultValue={offer.offerDetails?.workMode || 'unknown'}>
+                    <option value="unknown">Work mode: unknown</option>
+                    <option value="onsite">Onsite</option>
+                    <option value="hybrid">Hybrid</option>
+                    <option value="remote">Remote</option>
+                  </select>
+                  <input name="bondAgreement" placeholder="Bond / service agreement" defaultValue={offer.offerDetails?.bondAgreement || ''} />
+                  <input name="probation" placeholder="Probation period (e.g. 6 months)" defaultValue={offer.offerDetails?.probation || ''} />
+                  <select name="writtenOfferStatus" defaultValue={offer.offerDetails?.writtenOfferStatus || 'Pending'}>
+                    <option value="Pending">Written offer: Pending</option>
+                    <option value="Verbal">Verbal</option>
+                    <option value="Written received">Written received</option>
+                    <option value="Accepted">Accepted</option>
+                  </select>
+                  <input name="joiningDate" type="date" title="Joining date" defaultValue={offer.offerDetails?.joiningDate || ''} />
+                  <input name="responseDeadline" type="date" title="Response deadline" defaultValue={offer.offerDetails?.responseDeadline || ''} />
+                  <input name="offerNotes" placeholder="Offer notes" defaultValue={offer.offerDetails?.notes || ''} />
+                  <button type="submit" className="btn btn-primary btn-xs">Save Terms</button>
+                </form>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div>
+          <h4>Other Active Processes ({otherActiveProcesses.length})</h4>
+          {otherActiveProcesses.length === 0 ? (
+            <div className="mvp-muted-note">No other active application processes recorded.</div>
+          ) : (
+            <ul className="mvp-task-list">
+              {otherActiveProcesses.map((proc) => (
+                <li key={proc.id} style={{ fontSize: '12px' }}>
+                  <strong>{proc.company}</strong> — {proc.role} ({proc.status})
+                  {proc.salaryRange ? ` · ${proc.salaryRange}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <div style={{ marginTop: '12px' }}>
+        <div className="mvp-muted-note" style={{ marginBottom: '6px' }}>
+          <strong>Offer Comparison Matrix:</strong> Headline CTC is never equal to monthly take-home pay — compare Fixed Base, Variable, Joining Bonus, Equity, Bond, and Probation separately.
+        </div>
+        <div className="mvp-table-wrap">
+          <table className="mvp-table" data-testid="offer-comparison-table">
+            <thead>
+              <tr>
+                <th>Company &amp; Role</th>
+                <th>Fixed Base</th>
+                <th>Variable</th>
+                <th>Joining Bonus</th>
+                <th>Equity</th>
+                <th>Headline CTC</th>
+                <th>Location &amp; Mode</th>
+                <th>Bond &amp; Probation</th>
+                <th>Deadline</th>
+              </tr>
+            </thead>
+            <tbody>
+              {offers.map((offer) => {
+                const od = offer.offerDetails || {};
+                return (
+                  <tr key={`cmp-${offer.id}`}>
+                    <td><strong>{offer.company}</strong> — {offer.role}</td>
+                    <td>{od.fixedPay || '—'}</td>
+                    <td>{od.variablePay || '—'}</td>
+                    <td>{od.joiningBonus || '—'}</td>
+                    <td>{od.equity || '—'}</td>
+                    <td>{od.ctc || offer.salaryRange || '—'}</td>
+                    <td>{od.location || offer.location || '—'} ({od.workMode || 'unknown'})</td>
+                    <td>{od.bondAgreement || 'None'} / {od.probation || '—'}</td>
+                    <td>{od.responseDeadline || '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="mvp-page">
-      {/* §16 Offer-Received Workflow */}
-      {offers.length > 0 && (
-        <div className="card mvp-offer-card" data-testid="offer-workflow-banner">
-          <div className="card-header-row">
-            <div>
-              <h3>Offer-Received Workflow ({offers.length} Offer{offers.length > 1 ? 's' : ''})</h3>
-              <p className="mvp-muted-note">
-                Other active processes and your study planner remain untouched unless you choose to adjust them.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <label style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                Pause new apps for
-                <input
-                  type="number"
-                  min="1"
-                  max="90"
-                  value={pauseDaysInput}
-                  onChange={(e) => setPauseDaysInput(e.target.value)}
-                  style={{ width: '60px' }}
-                />
-                days
-              </label>
-              <button
-                className="btn btn-primary btn-xs"
-                onClick={() => {
-                  const days = Math.max(1, Number(pauseDaysInput) || 7);
-                  const until = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-                  mutateState((draft) => {
-                    draft.meta.pauseApplicationsUntil = until;
-                  });
-                  addToast(`New applications paused until ${until}`, 'success');
-                }}
-              >
-                Pause New Applications
-              </button>
-              {state.meta?.pauseApplicationsUntil && (
-                <span className="mvp-badge mvp-badge-likely_eligible">
-                  Paused until {state.meta.pauseApplicationsUntil}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="mvp-grid-2" style={{ marginTop: '12px' }}>
-            <div>
-              <h4>Offer Comparison Details</h4>
-              {offers.map((offer) => (
-                <div key={offer.id} className="mvp-offer-item">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>{offer.company} — {offer.role}</strong>
-                    <button
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => setEditingOfferId(editingOfferId === offer.id ? null : offer.id)}
-                    >
-                      {editingOfferId === offer.id ? 'Close' : 'Record Offer Terms'}
-                    </button>
-                  </div>
-                  {offer.offerDetails ? (
-                    <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
-                      CTC: <strong>{offer.offerDetails.ctc || '—'}</strong> · Fixed: {offer.offerDetails.fixedPay || '—'} ·
-                      Variable: {offer.offerDetails.variablePay || '—'} · Joining Bonus: {offer.offerDetails.joiningBonus || '—'} ·
-                      Equity: {offer.offerDetails.equity || '—'} · Joining: {offer.offerDetails.joiningDate || '—'} ·
-                      Location: {offer.offerDetails.location || '—'} ({offer.offerDetails.workMode || 'unknown'}) ·
-                      Bond: {offer.offerDetails.bondAgreement || 'None'} · Probation: {offer.offerDetails.probation || '—'} ·
-                      Reply by: {offer.offerDetails.responseDeadline || '—'}
-                    </div>
-                  ) : (
-                    <div className="mvp-muted-note">No compensation/deadline breakdown recorded yet.</div>
-                  )}
-
-                  {editingOfferId === offer.id && (
-                    <form onSubmit={(e) => handleSaveOfferDetails(e, offer.id)} className="mvp-form-grid" style={{ marginTop: '8px' }}>
-                      <input name="fixedPay" placeholder="Fixed base pay (e.g. ₹8.5 LPA)" defaultValue={offer.offerDetails?.fixedPay || ''} />
-                      <input name="variablePay" placeholder="Variable pay" defaultValue={offer.offerDetails?.variablePay || ''} />
-                      <input name="joiningBonus" placeholder="Joining bonus" defaultValue={offer.offerDetails?.joiningBonus || ''} />
-                      <input name="equity" placeholder="Equity / ESOP" defaultValue={offer.offerDetails?.equity || ''} />
-                      <input name="ctc" placeholder="Headline CTC (≠ take-home)" defaultValue={offer.offerDetails?.ctc || ''} />
-                      <input name="location" placeholder="Location" defaultValue={offer.offerDetails?.location || offer.location || ''} />
-                      <select name="workMode" defaultValue={offer.offerDetails?.workMode || 'unknown'}>
-                        <option value="unknown">Work mode: unknown</option>
-                        <option value="onsite">Onsite</option>
-                        <option value="hybrid">Hybrid</option>
-                        <option value="remote">Remote</option>
-                      </select>
-                      <input name="bondAgreement" placeholder="Bond / service agreement" defaultValue={offer.offerDetails?.bondAgreement || ''} />
-                      <input name="probation" placeholder="Probation period (e.g. 6 months)" defaultValue={offer.offerDetails?.probation || ''} />
-                      <select name="writtenOfferStatus" defaultValue={offer.offerDetails?.writtenOfferStatus || 'Pending'}>
-                        <option value="Pending">Written offer: Pending</option>
-                        <option value="Verbal">Verbal</option>
-                        <option value="Written received">Written received</option>
-                        <option value="Accepted">Accepted</option>
-                      </select>
-                      <input name="joiningDate" type="date" title="Joining date" defaultValue={offer.offerDetails?.joiningDate || ''} />
-                      <input name="responseDeadline" type="date" title="Response deadline" defaultValue={offer.offerDetails?.responseDeadline || ''} />
-                      <input name="offerNotes" placeholder="Offer notes" defaultValue={offer.offerDetails?.notes || ''} />
-                      <button type="submit" className="btn btn-primary btn-xs">Save Terms</button>
-                    </form>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div>
-              <h4>Other Active Processes ({otherActiveProcesses.length})</h4>
-              {otherActiveProcesses.length === 0 ? (
-                <div className="mvp-muted-note">No other active application processes recorded.</div>
-              ) : (
-                <ul className="mvp-task-list">
-                  {otherActiveProcesses.map((proc) => (
-                    <li key={proc.id} style={{ fontSize: '12px' }}>
-                      <strong>{proc.company}</strong> — {proc.role} ({proc.status})
-                      {proc.salaryRange ? ` · ${proc.salaryRange}` : ''}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          <div style={{ marginTop: '12px' }}>
-            <div className="mvp-muted-note" style={{ marginBottom: '6px' }}>
-              <strong>Offer Comparison Matrix:</strong> Headline CTC is never equal to monthly take-home pay — compare Fixed Base, Variable, Joining Bonus, Equity, Bond, and Probation separately.
-            </div>
-            <div className="mvp-table-wrap">
-              <table className="mvp-table" data-testid="offer-comparison-table">
-                <thead>
-                  <tr>
-                    <th>Company & Role</th>
-                    <th>Fixed Base</th>
-                    <th>Variable</th>
-                    <th>Joining Bonus</th>
-                    <th>Equity</th>
-                    <th>Headline CTC</th>
-                    <th>Location & Mode</th>
-                    <th>Bond & Probation</th>
-                    <th>Deadline</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {offers.map((offer) => {
-                    const od = offer.offerDetails || {};
-                    return (
-                      <tr key={`cmp-${offer.id}`}>
-                        <td><strong>{offer.company}</strong> — {offer.role}</td>
-                        <td>{od.fixedPay || '—'}</td>
-                        <td>{od.variablePay || '—'}</td>
-                        <td>{od.joiningBonus || '—'}</td>
-                        <td>{od.equity || '—'}</td>
-                        <td>{od.ctc || offer.salaryRange || '—'}</td>
-                        <td>{od.location || offer.location || '—'} ({od.workMode || 'unknown'})</td>
-                        <td>{od.bondAgreement || 'None'} / {od.probation || '—'}</td>
-                        <td>{od.responseDeadline || '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+      {/* WORKSPACE TABS: PIPELINE | OFFERS & COMPARISON | OUTREACH & REFERRALS */}
+      <div className="card" style={{ padding: '12px 18px' }}>
+        <div className="ui-tabs" role="tablist" aria-label="Applications and outreach sections">
+          <button
+            type="button"
+            className={`ui-tab ${activeTab === 'pipeline' ? 'active' : ''}`}
+            onClick={() => setActiveTab('pipeline')}
+            data-testid="apps-tab-pipeline"
+          >
+            Pipeline ({visibleApps.length})
+          </button>
+          <button
+            type="button"
+            className={`ui-tab ${activeTab === 'offers' ? 'active' : ''}`}
+            onClick={() => setActiveTab('offers')}
+            data-testid="apps-tab-offers"
+          >
+            Offers &amp; Comparison ({offers.length})
+          </button>
+          <button
+            type="button"
+            className={`ui-tab ${activeTab === 'outreach' ? 'active' : ''}`}
+            onClick={() => setActiveTab('outreach')}
+            data-testid="apps-tab-outreach"
+          >
+            Outreach &amp; Referrals ({(state.outreach || []).length})
+          </button>
         </div>
+      </div>
+
+      {activeTab === 'outreach' && (
+        <OutreachView
+          state={state}
+          mutateState={mutateState}
+          addToast={addToast}
+          downloadTextFile={downloadTextFile}
+        />
       )}
+
+      {activeTab === 'offers' && (
+        offers.length === 0 ? (
+          <div className="card mvp-empty">
+            No applications in Offer or Accepted status yet. Transition an application to <strong>Offer</strong> in Pipeline to compare fixed pay, variable pay, equity, and deadlines here.
+          </div>
+        ) : (
+          renderOffersPanel()
+        )
+      )}
+
+      {activeTab === 'pipeline' && (
+        <>
+      {/* §16 Offer-Received Workflow */}
+      {offers.length > 0 && renderOffersPanel()}
 
       {/* HEADER & ACTIONS */}
       <div className="card">
@@ -463,17 +568,40 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
             <h2>Applications Tracker</h2>
             <p className="mvp-muted-note">
               Total: <strong>{visibleApps.length}</strong> · Submitted (Applied+): <strong>{submittedCount}</strong> ·{' '}
-              Quality Applications: <strong data-testid="quality-app-count">{qualityCount}</strong> ·{' '}
+              Quality: <strong data-testid="quality-app-count">{qualityCount}</strong> ·{' '}
               Follow-ups due: <strong>{followUpsDue.length}</strong>
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="mvp-pill-row" role="group" aria-label="Pipeline display mode">
+              <button
+                type="button"
+                className={`btn btn-xs ${viewMode === 'kanban' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setViewMode('kanban')}
+                data-testid="apps-view-kanban"
+              >
+                Kanban
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${viewMode === 'list' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setViewMode('list')}
+                data-testid="apps-view-list"
+              >
+                List
+              </button>
+            </div>
             <button className="btn btn-primary btn-sm" onClick={() => setEditingApp({})}>
               + Add Application
             </button>
             <button className="btn btn-ghost btn-sm" onClick={() => setShowCsvPanel(!showCsvPanel)}>
               {showCsvPanel ? 'Close CSV Import' : 'Import CSV'}
             </button>
+            {onNavigate && (
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => onNavigate('settings')}>
+                LinkedIn Sync →
+              </button>
+            )}
             <button
               className="btn btn-ghost btn-sm"
               onClick={() =>
@@ -814,296 +942,327 @@ export default function ApplicationsView({ state, mutateState, addToast, onExpor
         </form>
       )}
 
-      {/* SIMPLE LIST VIEW (§5) */}
+      {/* PIPELINE: KANBAN BOARD (DEFAULT) OR LIST VIEW */}
       {filteredApps.length === 0 ? (
         <div className="card mvp-empty">
           No applications match your filter. Save a job from <strong>Jobs</strong>, click <strong>+ Add Application</strong>, or <strong>Import CSV</strong>.
         </div>
-      ) : (
-        <div className="mvp-stack">
-          {filteredApps.map((app) => {
-            const qEval = evaluateQualityApplication(app);
-            const dup = isDuplicateApplication(
-              app,
-              applications.filter((other) => other.id !== app.id && !other.reapplicationOf && app.reapplicationOf !== other.id)
-            );
-            const linkedAssessments = assessments.filter((x) => x.applicationId === app.id);
-            const linkedInterviews = interviews.filter((x) => x.applicationId === app.id);
-            const isExpanded = expandedDetailsId === app.id;
-            const detailTab = detailTabByApp[app.id] || 'assessments';
-            const isTerminal = OUTCOME_TERMINAL_STATUSES.has(app.status);
+      ) : (() => {
+        const renderAppCard = (app, isKanban = false) => {
+          const qEval = evaluateQualityApplication(app);
+          const dup = isDuplicateApplication(
+            app,
+            applications.filter((other) => other.id !== app.id && !other.reapplicationOf && app.reapplicationOf !== other.id)
+          );
+          const linkedAssessments = assessments.filter((x) => x.applicationId === app.id);
+          const linkedInterviews = interviews.filter((x) => x.applicationId === app.id);
+          const isExpanded = expandedDetailsId === app.id;
+          const detailTab = detailTabByApp[app.id] || 'assessments';
+          const isTerminal = OUTCOME_TERMINAL_STATUSES.has(app.status);
 
-            return (
-              <div key={app.id} className="card mvp-app-row" data-testid={`app-item-${app.id}`}>
-                <div className="mvp-job-top">
-                  <div>
-                    <div className="mvp-job-title-row">
-                      <strong>{app.company}</strong>
-                      <span>— {app.role}</span>
-                      {app.attemptNumber > 1 && (
-                        <span className="mvp-badge mvp-badge-neutral">
-                          Attempt #{app.attemptNumber}
-                        </span>
-                      )}
-                      {app.confirmationStatus === 'user_confirmed' && (
-                        <span className="mvp-badge mvp-badge-likely_eligible">Submitted ✓</span>
-                      )}
-                      {qEval.isQuality ? (
-                        <span className="mvp-badge mvp-badge-likely_eligible">Quality ✓</span>
-                      ) : (
-                        <span className="mvp-badge mvp-badge-neutral" title={qEval.missing.join(' | ')}>
-                          Not Quality ({qEval.missing.length} missing)
-                        </span>
-                      )}
-                      {app.employmentType === 'internship' && (
-                        <span className="mvp-badge mvp-badge-neutral">
-                          PPO: {app.internshipPpoStatus || 'Unverified'}
-                        </span>
-                      )}
-                      {dup && <span className="mvp-badge mvp-badge-warn">Duplicate match</span>}
-                      {app.archived && <span className="mvp-badge mvp-badge-neutral">Archived</span>}
-                    </div>
-                    <div className="mvp-muted-note">
-                      Verification: <strong>{app.verificationLevel || 'unverified'}</strong> · Eligibility:{' '}
-                      <strong>{app.eligibilityResult || 'unclear'}</strong> · Applied:{' '}
-                      {app.dateApplied || 'Not yet'} · Follow-up: {app.followUpDate || '—'} · Source: {app.source || '—'}
-                      {app.referralContact ? ` · Contact: ${app.referralContact}` : ''}
-                    </div>
-                    {app.nextAction && (
-                      <div className="mvp-muted-note">
-                        Next action: <strong>{app.nextAction}</strong>
-                      </div>
+          return (
+            <div key={app.id} className="card mvp-app-row" data-testid={`app-item-${app.id}`}>
+              <div className={isKanban ? 'mvp-stack' : 'mvp-job-top'} style={isKanban ? { gap: '8px' } : undefined}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="mvp-job-title-row">
+                    <strong>{app.company}</strong>
+                    <span>{isKanban ? app.role : `— ${app.role}`}</span>
+                    {app.attemptNumber > 1 && (
+                      <span className="mvp-badge mvp-badge-neutral">
+                        Attempt #{app.attemptNumber}
+                      </span>
                     )}
-                    {!qEval.isQuality && (
-                      <div className="mvp-muted-note">
-                        Quality criteria missing: {qEval.missing[0]}
-                      </div>
+                    {app.confirmationStatus === 'user_confirmed' && (
+                      <span className="mvp-badge mvp-badge-likely_eligible">Submitted ✓</span>
                     )}
+                    {qEval.isQuality ? (
+                      <span className="mvp-badge mvp-badge-likely_eligible">Quality ✓</span>
+                    ) : (
+                      <span className="mvp-badge mvp-badge-neutral" title={qEval.missing.join(' | ')}>
+                        Not Quality ({qEval.missing.length})
+                      </span>
+                    )}
+                    {app.employmentType === 'internship' && (
+                      <span className="mvp-badge mvp-badge-neutral">
+                        PPO: {app.internshipPpoStatus || 'Unverified'}
+                      </span>
+                    )}
+                    {dup && <span className="mvp-badge mvp-badge-warn">Duplicate match</span>}
+                    {app.archived && <span className="mvp-badge mvp-badge-neutral">Archived</span>}
                   </div>
+                  <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '4px' }}>
+                    Applied: {app.dateApplied || 'Not yet'} · Follow-up: {app.followUpDate || '—'} · Source: {app.source || '—'}
+                    {!isKanban && ` · Verification: ${app.verificationLevel || 'unverified'}`}
+                    {app.referralContact ? ` · Contact: ${app.referralContact}` : ''}
+                  </div>
+                  {app.nextAction && (
+                    <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
+                      Next: <strong>{app.nextAction}</strong>
+                    </div>
+                  )}
+                  {!isKanban && !qEval.isQuality && (
+                    <div className="mvp-muted-note">
+                      Quality criteria missing: {qEval.missing[0]}
+                    </div>
+                  )}
+                </div>
 
-                  <div className="mvp-job-actions">
-                    {app.jobUrl && (
-                      <a
-                        className="btn btn-ghost btn-xs"
-                        href={app.jobUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() => setPendingApplyTarget({ application: app })}
-                        data-testid={`app-apply-link-${app.id}`}
-                      >
-                        Apply Link ↗
-                      </a>
-                    )}
-                    <select
-                      aria-label={`Status for ${app.company} ${app.role}`}
-                      value={app.status}
-                      onChange={(e) => {
-                        const nextStatus = e.target.value;
-                        const nowIso = new Date().toISOString();
-                        mutateState((draft) => {
-                          transitionApplicationStatusInDraft(draft, app.id, nextStatus, {
-                            nowIso
-                          });
-                        });
-                      }}
+                <div className="mvp-job-actions" style={isKanban ? { justifyContent: 'flex-start' } : undefined}>
+                  {app.jobUrl && (
+                    <a
+                      className="btn btn-ghost btn-xs"
+                      href={app.jobUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => setPendingApplyTarget({ application: app })}
+                      data-testid={`app-apply-link-${app.id}`}
                     >
-                      {APPLICATION_STATUSES.map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
+                      Apply Link ↗
+                    </a>
+                  )}
+                  <select
+                    aria-label={`Status for ${app.company} ${app.role}`}
+                    value={app.status}
+                    style={isKanban ? { maxWidth: '100%' } : undefined}
+                    onChange={(e) => {
+                      const nextStatus = e.target.value;
+                      const nowIso = new Date().toISOString();
+                      mutateState((draft) => {
+                        transitionApplicationStatusInDraft(draft, app.id, nextStatus, {
+                          nowIso
+                        });
+                      });
+                    }}
+                  >
+                    {APPLICATION_STATUSES.map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => setExpandedDetailsId(isExpanded ? null : app.id)}
+                    data-testid={`app-details-btn-${app.id}`}
+                  >
+                    {isExpanded ? 'Hide Process' : `Process (${linkedAssessments.length} OA · ${linkedInterviews.length} Int)`}
+                  </button>
+                  {isTerminal && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-xs"
-                      onClick={() => setExpandedDetailsId(isExpanded ? null : app.id)}
-                      data-testid={`app-details-btn-${app.id}`}
+                      data-testid={`reapply-btn-${app.id}`}
+                      onClick={() => {
+                        mutateState((draft) => {
+                          createReapplicationInDraft(draft, app.id);
+                        });
+                        addToast(`Recorded new reapplication attempt for ${app.company} (prior history preserved)`, 'success');
+                      }}
                     >
-                      {isExpanded ? 'Hide Process' : `Process (${linkedAssessments.length} OA · ${linkedInterviews.length} Int)`}
+                      Reapply
                     </button>
-                    {isTerminal && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        data-testid={`reapply-btn-${app.id}`}
-                        onClick={() => {
-                          mutateState((draft) => {
-                            createReapplicationInDraft(draft, app.id);
-                          });
-                          addToast(`Recorded new reapplication attempt for ${app.company} (prior history preserved)`, 'success');
-                        }}
-                      >
-                        Reapply
-                      </button>
-                    )}
-                    <button className="btn btn-ghost btn-xs" onClick={() => setEditingApp(app)}>
-                      Edit
+                  )}
+                  <button className="btn btn-ghost btn-xs" onClick={() => setEditingApp(app)}>
+                    Edit
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-xs"
+                    onClick={() =>
+                      mutateState((draft) => {
+                        const target = draft.applications.find((x) => x.id === app.id);
+                        if (target) target.archived = !target.archived;
+                      })
+                    }
+                  >
+                    {app.archived ? 'Restore' : 'Archive'}
+                  </button>
+                </div>
+              </div>
+
+              {isExpanded && (
+                <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid={`app-process-panel-${app.id}`}>
+                  <div className="mvp-pill-row" style={{ marginBottom: '8px' }}>
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${detailTab === 'assessments' ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'assessments' }))}
+                    >
+                      Assessments ({linkedAssessments.length})
                     </button>
                     <button
-                      className="btn btn-ghost btn-xs"
-                      onClick={() =>
-                        mutateState((draft) => {
-                          const target = draft.applications.find((x) => x.id === app.id);
-                          if (target) target.archived = !target.archived;
-                        })
-                      }
+                      type="button"
+                      className={`btn btn-xs ${detailTab === 'interviews' ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'interviews' }))}
                     >
-                      {app.archived ? 'Restore' : 'Archive'}
+                      Interviews ({linkedInterviews.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${detailTab === 'history' ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'history' }))}
+                    >
+                      Stage History ({(app.statusHistory || []).length})
                     </button>
                   </div>
-                </div>
 
-                {isExpanded && (
-                  <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid={`app-process-panel-${app.id}`}>
-                    <div className="mvp-pill-row" style={{ marginBottom: '8px' }}>
-                      <button
-                        type="button"
-                        className={`btn btn-xs ${detailTab === 'assessments' ? 'btn-primary' : 'btn-ghost'}`}
-                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'assessments' }))}
+                  {detailTab === 'assessments' && (
+                    <div>
+                      <form
+                        className="mvp-form-grid"
+                        data-testid={`assessment-form-${app.id}`}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const f = e.target;
+                          mutateState((draft) => {
+                            upsertAssessmentInDraft(draft, {
+                              applicationId: app.id,
+                              type: f.type.value.trim() || 'Online Assessment',
+                              platform: f.platform.value.trim(),
+                              dueDate: f.dueDate.value,
+                              status: f.asmtStatus.value,
+                              topics: f.topics.value,
+                              nextAction: f.nextAction.value.trim()
+                            });
+                          });
+                          f.reset();
+                          addToast('Assessment saved ✓', 'success');
+                        }}
                       >
-                        Assessments ({linkedAssessments.length})
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn btn-xs ${detailTab === 'interviews' ? 'btn-primary' : 'btn-ghost'}`}
-                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'interviews' }))}
-                      >
-                        Interviews ({linkedInterviews.length})
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn btn-xs ${detailTab === 'history' ? 'btn-primary' : 'btn-ghost'}`}
-                        onClick={() => setDetailTabByApp((p) => ({ ...p, [app.id]: 'history' }))}
-                      >
-                        Stage History ({(app.statusHistory || []).length})
-                      </button>
+                        <input name="type" placeholder="Type (e.g. OA / Take-home)" defaultValue="Online Assessment" />
+                        <input name="platform" placeholder="Platform (HackerRank, Codility...)" />
+                        <input name="dueDate" type="date" title="Due date" />
+                        <select name="asmtStatus" defaultValue="Scheduled">
+                          <option value="Scheduled">Scheduled</option>
+                          <option value="In Progress">In Progress</option>
+                          <option value="Submitted">Submitted</option>
+                          <option value="Cleared">Cleared</option>
+                          <option value="Not Cleared">Not Cleared</option>
+                        </select>
+                        <input name="topics" placeholder="Topics (comma-separated: SQL, Arrays)" />
+                        <input name="nextAction" placeholder="Next action" />
+                        <button type="submit" className="btn btn-primary btn-xs">+ Log Assessment</button>
+                      </form>
+                      {linkedAssessments.length > 0 && (
+                        <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
+                          {linkedAssessments.map((asmt) => (
+                            <li key={asmt.id} style={{ fontSize: '12px' }}>
+                              <strong>{asmt.type}</strong> ({asmt.platform || 'Platform —'}) · Due: {asmt.dueDate || '—'} ·{' '}
+                              Status: <strong>{asmt.status}</strong>
+                              {asmt.topics?.length ? ` · Topics: ${asmt.topics.join(', ')}` : ''}
+                              {asmt.nextAction ? ` · Next: ${asmt.nextAction}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
+                  )}
 
-                    {detailTab === 'assessments' && (
-                      <div>
-                        <form
-                          className="mvp-form-grid"
-                          data-testid={`assessment-form-${app.id}`}
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const f = e.target;
-                            mutateState((draft) => {
-                              upsertAssessmentInDraft(draft, {
-                                applicationId: app.id,
-                                type: f.type.value.trim() || 'Online Assessment',
-                                platform: f.platform.value.trim(),
-                                dueDate: f.dueDate.value,
-                                status: f.asmtStatus.value,
-                                topics: f.topics.value,
-                                nextAction: f.nextAction.value.trim()
-                              });
+                  {detailTab === 'interviews' && (
+                    <div>
+                      <form
+                        className="mvp-form-grid"
+                        data-testid={`interview-form-${app.id}`}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const f = e.target;
+                          mutateState((draft) => {
+                            upsertInterviewInDraft(draft, {
+                              applicationId: app.id,
+                              round: f.round.value.trim() || 'Technical Round 1',
+                              scheduledAt: f.scheduledAt.value,
+                              topics: f.topics.value,
+                              outcome: f.outcome.value,
+                              selfAssessment: f.selfAssessment.value.trim(),
+                              feedback: f.feedback.value.trim(),
+                              nextAction: f.nextAction.value.trim()
                             });
-                            f.reset();
-                            addToast('Assessment saved ✓', 'success');
-                          }}
-                        >
-                          <input name="type" placeholder="Type (e.g. OA / Take-home)" defaultValue="Online Assessment" />
-                          <input name="platform" placeholder="Platform (HackerRank, Codility...)" />
-                          <input name="dueDate" type="date" title="Due date" />
-                          <select name="asmtStatus" defaultValue="Scheduled">
-                            <option value="Scheduled">Scheduled</option>
-                            <option value="In Progress">In Progress</option>
-                            <option value="Submitted">Submitted</option>
-                            <option value="Cleared">Cleared</option>
-                            <option value="Not Cleared">Not Cleared</option>
-                          </select>
-                          <input name="topics" placeholder="Topics (comma-separated: SQL, Arrays)" />
-                          <input name="nextAction" placeholder="Next action" />
-                          <button type="submit" className="btn btn-primary btn-xs">+ Log Assessment</button>
-                        </form>
-                        {linkedAssessments.length > 0 && (
-                          <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
-                            {linkedAssessments.map((asmt) => (
-                              <li key={asmt.id} style={{ fontSize: '12px' }}>
-                                <strong>{asmt.type}</strong> ({asmt.platform || 'Platform —'}) · Due: {asmt.dueDate || '—'} ·{' '}
-                                Status: <strong>{asmt.status}</strong>
-                                {asmt.topics?.length ? ` · Topics: ${asmt.topics.join(', ')}` : ''}
-                                {asmt.nextAction ? ` · Next: ${asmt.nextAction}` : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
+                          });
+                          f.reset();
+                          addToast('Interview logged ✓', 'success');
+                        }}
+                      >
+                        <input name="round" placeholder="Round (e.g. Technical Round 1)" defaultValue="Technical Round 1" />
+                        <input name="scheduledAt" type="date" title="Interview date" />
+                        <input name="topics" placeholder="Topics tested (comma-separated)" />
+                        <select name="outcome" defaultValue="Pending">
+                          <option value="Pending">Outcome: Pending</option>
+                          <option value="Advanced">Advanced</option>
+                          <option value="Offer">Offer</option>
+                          <option value="Rejected">Rejected</option>
+                        </select>
+                        <input name="selfAssessment" placeholder="Self-assessment (what went well / gaps)" />
+                        <input name="feedback" placeholder="Feedback received" />
+                        <input name="nextAction" placeholder="Next action / prep follow-up" />
+                        <button type="submit" className="btn btn-primary btn-xs">+ Log Interview</button>
+                      </form>
+                      {linkedInterviews.length > 0 && (
+                        <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
+                          {linkedInterviews.map((intv) => (
+                            <li key={intv.id} style={{ fontSize: '12px' }}>
+                              <strong>{intv.round}</strong> · Date: {intv.scheduledAt || '—'} · Outcome: <strong>{intv.outcome}</strong>
+                              {intv.topics?.length ? ` · Topics: ${intv.topics.join(', ')}` : ''}
+                              {intv.selfAssessment ? ` · Self: ${intv.selfAssessment}` : ''}
+                              {intv.feedback ? ` · Feedback: ${intv.feedback}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
 
-                    {detailTab === 'interviews' && (
-                      <div>
-                        <form
-                          className="mvp-form-grid"
-                          data-testid={`interview-form-${app.id}`}
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const f = e.target;
-                            mutateState((draft) => {
-                              upsertInterviewInDraft(draft, {
-                                applicationId: app.id,
-                                round: f.round.value.trim() || 'Technical Round 1',
-                                scheduledAt: f.scheduledAt.value,
-                                topics: f.topics.value,
-                                outcome: f.outcome.value,
-                                selfAssessment: f.selfAssessment.value.trim(),
-                                feedback: f.feedback.value.trim(),
-                                nextAction: f.nextAction.value.trim()
-                              });
-                            });
-                            f.reset();
-                            addToast('Interview logged ✓', 'success');
-                          }}
-                        >
-                          <input name="round" placeholder="Round (e.g. Technical Round 1)" defaultValue="Technical Round 1" />
-                          <input name="scheduledAt" type="date" title="Interview date" />
-                          <input name="topics" placeholder="Topics tested (comma-separated)" />
-                          <select name="outcome" defaultValue="Pending">
-                            <option value="Pending">Outcome: Pending</option>
-                            <option value="Advanced">Advanced</option>
-                            <option value="Offer">Offer</option>
-                            <option value="Rejected">Rejected</option>
-                          </select>
-                          <input name="selfAssessment" placeholder="Self-assessment (what went well / gaps)" />
-                          <input name="feedback" placeholder="Feedback received" />
-                          <input name="nextAction" placeholder="Next action / prep follow-up" />
-                          <button type="submit" className="btn btn-primary btn-xs">+ Log Interview</button>
-                        </form>
-                        {linkedInterviews.length > 0 && (
-                          <ul className="mvp-task-list" style={{ marginTop: '8px' }}>
-                            {linkedInterviews.map((intv) => (
-                              <li key={intv.id} style={{ fontSize: '12px' }}>
-                                <strong>{intv.round}</strong> · Date: {intv.scheduledAt || '—'} · Outcome: <strong>{intv.outcome}</strong>
-                                {intv.topics?.length ? ` · Topics: ${intv.topics.join(', ')}` : ''}
-                                {intv.selfAssessment ? ` · Self: ${intv.selfAssessment}` : ''}
-                                {intv.feedback ? ` · Feedback: ${intv.feedback}` : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
+                  {detailTab === 'history' && (
+                    <div>
+                      {Array.isArray(app.statusHistory) && app.statusHistory.length > 0 ? (
+                        <ul className="mvp-task-list">
+                          {app.statusHistory.map((h, idx) => (
+                            <li key={`${app.id}-h-${idx}`} style={{ fontSize: '12px' }}>
+                              <strong>{h.status}</strong> · {String(h.changedAt || '').slice(0, 10)}
+                              {h.note ? ` — ${h.note}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="mvp-muted-note">No prior stage transitions logged yet.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        };
 
-                    {detailTab === 'history' && (
-                      <div>
-                        {Array.isArray(app.statusHistory) && app.statusHistory.length > 0 ? (
-                          <ul className="mvp-task-list">
-                            {app.statusHistory.map((h, idx) => (
-                              <li key={`${app.id}-h-${idx}`} style={{ fontSize: '12px' }}>
-                                <strong>{h.status}</strong> · {String(h.changedAt || '').slice(0, 10)}
-                                {h.note ? ` — ${h.note}` : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <div className="mvp-muted-note">No prior stage transitions logged yet.</div>
-                        )}
+        if (viewMode === 'kanban' && statusFilter === 'all') {
+          return (
+            <div className="kanban-board" data-testid="applications-kanban-board">
+              {KANBAN_COLUMNS.map((col) => {
+                const colApps = filteredApps.filter((a) => col.statuses.has(a.status));
+                return (
+                  <div key={col.id} className="kanban-col" data-testid={`kanban-col-${col.id}`}>
+                    <div className="kanban-col-head">
+                      <span>{col.label}</span>
+                      <span className="mvp-badge mvp-badge-neutral">{colApps.length}</span>
+                    </div>
+                    {colApps.length === 0 ? (
+                      <div className="mvp-muted-note" style={{ fontSize: '11.5px', padding: '6px 2px' }}>
+                        No roles in {col.label}.
                       </div>
+                    ) : (
+                      colApps.map((a) => renderAppCard(a, true))
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          );
+        }
+
+        return (
+          <div className="mvp-stack" data-testid="applications-list-view">
+            {filteredApps.map((a) => renderAppCard(a, false))}
+          </div>
+        );
+      })()}
+        </>
       )}
 
       <ApplyConfirmationDialog

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { EmptyState, PageHeader, StateBanner } from '../../components/shared/StatePatterns';
+import SlideOverDrawer from '../../components/shared/SlideOverDrawer';
 import DsaMindmapPanel from '../../components/shared/DsaMindmapPanel';
 import ProblemDetailPanel from '../../components/shared/ProblemDetailPanel';
 import {
@@ -51,6 +52,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
   const [patternFilter, setPatternFilter] = useState(initialPattern);
   const [search, setSearch] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [addFormTab, setAddFormTab] = useState('single'); // 'single' | 'batch'
   const [expandedProblemId, setExpandedProblemId] = useState(null);
   const [selectedProblemState, setSelectedProblemState] = useState(null);
   const [rescheduleDates, setRescheduleDates] = useState({});
@@ -493,14 +495,46 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
   const cfConn = platformConnections.find((c) => c.provider === 'codeforces');
   const ncConn = platformConnections.find((c) => c.provider === 'neetcode_github_sync');
 
+  const renderBatchPasteForm = () => (
+    <form onSubmit={handleBatchImportSolved} style={{ marginTop: '12px' }} data-testid="dsa-batch-import-form">
+      <div className="mvp-form-grid">
+        <label className="mvp-field" style={{ gridColumn: 'span 2' }}>
+          <span>Quick-Paste Solved Problem Titles or URLs (one per line)</span>
+          <textarea
+            rows={3}
+            value={batchPasteText}
+            onChange={(e) => setBatchPasteText(e.target.value)}
+            placeholder={'Two Sum\nhttps://leetcode.com/problems/valid-parentheses/'}
+            data-testid="dsa-batch-textarea"
+          />
+        </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <select aria-label="Batch Language" value={batchLang} onChange={(e) => setBatchLang(e.target.value)}>
+            <option value="Python">Python</option>
+            <option value="C">C</option>
+            <option value="SQL">SQL</option>
+          </select>
+          <select aria-label="Batch Solve Type" value={batchSolveType} onChange={(e) => setBatchSolveType(e.target.value)}>
+            <option value="independent">Independent</option>
+            <option value="hint_used">Hint used</option>
+            <option value="viewed_solution">Viewed solution</option>
+          </select>
+          <button type="submit" className="btn btn-primary btn-xs" data-testid="dsa-batch-submit-btn">
+            Match Pattern &amp; Log Qs
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+
   return (
     <div className="mvp-page" data-testid="view-dsa-shell">
       <PageHeader
-        gate="Gate 2 · Learning & Interview Preparation"
+        gate="DSA & SQL Problem Solving"
         title="DSA Tracker & Pattern Map"
-        subtitle="Visual DSA & SQL mind maps, canonical problems, append-only solve attempts, submission intelligence, and honest platform sync."
+        subtitle="Interactive DSA & SQL mind maps, canonical deduplication, submission intelligence, and account sync."
         actions={
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <div className="mvp-pill-row" role="group" aria-label="Switch DSA or SQL curriculum">
               <button
                 type="button"
@@ -530,10 +564,13 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setShowAddForm(!showAddForm)}
+              onClick={() => {
+                setAddFormTab('single');
+                setShowAddForm(!showAddForm);
+              }}
               data-testid="toggle-dsa-form-btn"
             >
-              {showAddForm ? 'Close Attempt Form' : '+ Log Problem / Attempt'}
+              {showAddForm ? 'Close Log Drawer' : '+ Log Attempt'}
             </button>
             {domainMode === 'dsa' && (
               <button
@@ -542,12 +579,12 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
                 onClick={handleLoadStarterProblems}
                 data-testid="load-starter-dsa-btn"
               >
-                Load Starter NeetCode Core
+                Load Starter NeetCode
               </button>
             )}
             {onNavigate && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('preparation')}>
-                Timer &amp; Daily Log
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('settings')}>
+                Account Sync Hub →
               </button>
             )}
           </div>
@@ -563,33 +600,33 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         />
       )}
 
-      {/* SUMMARY STATS */}
+      {/* COMPACT SUMMARY STRIP */}
       <div className="mvp-stat-grid">
-        <div className="card mvp-stat-card">
+        <div className="card mvp-stat-card" style={{ padding: '10px 14px' }}>
           <div className="mvp-stat-label">Unique {domainMode.toUpperCase()} Problems</div>
-          <div className="mvp-stat-value" data-testid="dsa-unique-total">{patternReport.totals.uniqueProblems}</div>
+          <div className="mvp-stat-value" style={{ fontSize: '20px' }} data-testid="dsa-unique-total">{patternReport.totals.uniqueProblems}</div>
         </div>
-        <div className="card mvp-stat-card">
+        <div className="card mvp-stat-card" style={{ padding: '10px 14px' }}>
           <div className="mvp-stat-label">Independently Solved</div>
-          <div className="mvp-stat-value" data-testid="dsa-independent-total">{patternReport.totals.uniqueIndependentSolved}</div>
+          <div className="mvp-stat-value" style={{ fontSize: '20px', color: 'var(--green)' }} data-testid="dsa-independent-total">{patternReport.totals.uniqueIndependentSolved}</div>
         </div>
-        <div className="card mvp-stat-card">
-          <div className="mvp-stat-label">Total Logged Attempts</div>
-          <div className="mvp-stat-value" data-testid="dsa-attempts-total">{domainAttempts.length}</div>
+        <div className="card mvp-stat-card" style={{ padding: '10px 14px' }}>
+          <div className="mvp-stat-label">Logged Attempts</div>
+          <div className="mvp-stat-value" style={{ fontSize: '20px' }} data-testid="dsa-attempts-total">{domainAttempts.length}</div>
         </div>
-        <div className="card mvp-stat-card">
-          <div className="mvp-stat-label">Weak {domainMode === 'sql' ? 'Topics' : 'Patterns'} / Revisions Due</div>
-          <div className="mvp-stat-value">
+        <div className="card mvp-stat-card" style={{ padding: '10px 14px' }}>
+          <div className="mvp-stat-label">Weak / Revisions Due</div>
+          <div className="mvp-stat-value" style={{ fontSize: '20px', color: revisionQueue.dueOrOverdue.length > 0 ? 'var(--amber)' : undefined }}>
             {patternReport.weakCount} / {revisionQueue.dueOrOverdue.length}
           </div>
         </div>
       </div>
 
-      {/* REQUIRED SUB-TABS: Mind Map (default), Problems, Pattern Health, Revision Queue, Platform Sync */}
-      <div className="mvp-pill-row" role="tablist" aria-label="DSA and SQL sections">
+      {/* CLEAN UNDERLINE SUB-TABS */}
+      <div className="ui-tabs" role="tablist" aria-label="DSA and SQL sections">
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'mindmap' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'mindmap' ? 'active' : ''}`}
           onClick={() => setSubTab('mindmap')}
           data-testid="dsa-subtab-mindmap"
         >
@@ -597,7 +634,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'problems' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'problems' ? 'active' : ''}`}
           onClick={() => setSubTab('problems')}
           data-testid="dsa-subtab-problems"
         >
@@ -605,7 +642,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'health' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'health' ? 'active' : ''}`}
           onClick={() => setSubTab('health')}
           data-testid="dsa-subtab-health"
         >
@@ -613,7 +650,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'revision' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'revision' ? 'active' : ''}`}
           onClick={() => setSubTab('revision')}
           data-testid="dsa-subtab-revision"
         >
@@ -621,7 +658,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'sync' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'sync' ? 'active' : ''}`}
           onClick={() => setSubTab('sync')}
           data-testid="dsa-subtab-sync"
         >
@@ -629,9 +666,41 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
         </button>
       </div>
 
-      {/* LOG PROBLEM / ATTEMPT FORM (accessible from any sub-tab) */}
+      {/* LOG PROBLEM / QUICK BATCH PASTE TABBED PANEL */}
       {showAddForm && (
-        <form className="card" onSubmit={handleLogNewAttempt} data-testid="dsa-attempt-form">
+        <div className="card" data-testid="dsa-log-drawer-card">
+          <div className="card-header-row" style={{ marginBottom: '10px' }}>
+            <div className="ui-tabs" role="tablist">
+              <button
+                type="button"
+                className={`ui-tab ${addFormTab === 'single' ? 'active' : ''}`}
+                onClick={() => setAddFormTab('single')}
+                data-testid="dsa-log-tab-single"
+              >
+                Single Attempt
+              </button>
+              <button
+                type="button"
+                className={`ui-tab ${addFormTab === 'batch' ? 'active' : ''}`}
+                onClick={() => setAddFormTab('batch')}
+                data-testid="dsa-log-tab-batch"
+              >
+                Quick Batch Paste
+              </button>
+            </div>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowAddForm(false)}>
+              Close
+            </button>
+          </div>
+          {addFormTab === 'batch' ? (
+            <div>
+              <p className="mvp-muted-note">
+                Paste multiple solved LeetCode / HackerRank / SQL URLs or problem names to auto-map into your Mind Map at once.
+              </p>
+              {renderBatchPasteForm()}
+            </div>
+          ) : (
+        <form onSubmit={handleLogNewAttempt} data-testid="dsa-attempt-form">
           <h3>Log Canonical {domainMode.toUpperCase()} Problem &amp; Attempt</h3>
           <p className="mvp-muted-note">
             Every submission appends a new historical attempt. Viewed-solution or hint-assisted attempts never count toward independent solve rate, and prior independent solves never revert.
@@ -763,48 +832,63 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
             </button>
           </div>
         </form>
+          )}
+        </div>
       )}
 
-      {/* PROBLEM DETAIL PANEL (Unit D) */}
-      {selectedDetailProblem && (
-        <ProblemDetailPanel
-          problem={selectedDetailProblem}
-          attempts={allAttempts}
-          submissions={platformSubmissions}
-          patternStats={patternReport.patterns.find(
-            (p) => p.pattern === selectedDetailProblem.primaryPattern
-          )}
-          onClose={() => setSelectedProblemState(null)}
-          onUpdateProblemMeta={(cid, metaPatch) => {
-            mutateState?.((draft) => {
-              const target = (draft.dsaProblems || []).find(
-                (p) => (p.canonicalProblemId || p.id) === cid
-              );
-              if (target) {
-                Object.assign(target, metaPatch);
-              }
-            });
-            addToast?.('Updated problem notes & metrics ✓', 'success');
-          }}
-          onAppendAttempt={(prob, attPayload) => {
-            mutateState?.((draft) => {
-              logDsaAttemptInDraft(draft, {
-                domain: prob.domain || domainMode,
-                canonicalProblemId: prob.canonicalProblemId || prob.id,
-                problemId: prob.id,
-                title: prob.title,
-                url: prob.url || '',
-                primaryPattern: prob.primaryPattern,
-                technique: prob.technique || '',
-                dialect: prob.dialect || '',
-                language: prob.language || (domainMode === 'sql' ? 'SQL' : 'Python'),
-                ...attPayload
+      {/* PROBLEM DETAIL SLIDE-OVER DRAWER (Unit D) */}
+      <SlideOverDrawer
+        open={Boolean(selectedDetailProblem)}
+        onClose={() => setSelectedProblemState(null)}
+        title={selectedDetailProblem?.title || 'Problem Intelligence'}
+        subtitle={
+          selectedDetailProblem
+            ? `${(selectedDetailProblem.domain || 'dsa').toUpperCase()} · ${selectedDetailProblem.primaryPattern}`
+            : ''
+        }
+        width="560px"
+        testId="problem-detail-drawer"
+      >
+        {selectedDetailProblem && (
+          <ProblemDetailPanel
+            problem={selectedDetailProblem}
+            attempts={allAttempts}
+            submissions={platformSubmissions}
+            patternStats={patternReport.patterns.find(
+              (p) => p.pattern === selectedDetailProblem.primaryPattern
+            )}
+            onClose={() => setSelectedProblemState(null)}
+            onUpdateProblemMeta={(cid, metaPatch) => {
+              mutateState?.((draft) => {
+                const target = (draft.dsaProblems || []).find(
+                  (p) => (p.canonicalProblemId || p.id) === cid
+                );
+                if (target) {
+                  Object.assign(target, metaPatch);
+                }
               });
-            });
-            addToast?.(`Logged independent solve confirmation for "${prob.title}" ✓`, 'success');
-          }}
-        />
-      )}
+              addToast?.('Updated problem notes & metrics ✓', 'success');
+            }}
+            onAppendAttempt={(prob, attPayload) => {
+              mutateState?.((draft) => {
+                logDsaAttemptInDraft(draft, {
+                  domain: prob.domain || domainMode,
+                  canonicalProblemId: prob.canonicalProblemId || prob.id,
+                  problemId: prob.id,
+                  title: prob.title,
+                  url: prob.url || '',
+                  primaryPattern: prob.primaryPattern,
+                  technique: prob.technique || '',
+                  dialect: prob.dialect || '',
+                  language: prob.language || (domainMode === 'sql' ? 'SQL' : 'Python'),
+                  ...attPayload
+                });
+              });
+              addToast?.(`Logged independent solve confirmation for "${prob.title}" ✓`, 'success');
+            }}
+          />
+        )}
+      </SlideOverDrawer>
 
       {/* SUB-TAB 1: MIND MAP (DEFAULT) */}
       {subTab === 'mindmap' && (
@@ -1481,35 +1565,7 @@ export default function DsaShellView({ state, mutateState, addToast, onNavigate,
             </div>
 
             {/* Quick-Paste Solved Problem Titles / URLs */}
-            <form onSubmit={handleBatchImportSolved} style={{ marginTop: '12px' }} data-testid="dsa-batch-import-form">
-              <div className="mvp-form-grid">
-                <label className="mvp-field" style={{ gridColumn: 'span 2' }}>
-                  <span>Quick-Paste Solved Problem Titles or URLs (one per line)</span>
-                  <textarea
-                    rows={2}
-                    value={batchPasteText}
-                    onChange={(e) => setBatchPasteText(e.target.value)}
-                    placeholder={'Two Sum\nhttps://leetcode.com/problems/valid-parentheses/'}
-                    data-testid="dsa-batch-textarea"
-                  />
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <select aria-label="Batch Language" value={batchLang} onChange={(e) => setBatchLang(e.target.value)}>
-                    <option value="Python">Python</option>
-                    <option value="C">C</option>
-                    <option value="SQL">SQL</option>
-                  </select>
-                  <select aria-label="Batch Solve Type" value={batchSolveType} onChange={(e) => setBatchSolveType(e.target.value)}>
-                    <option value="independent">Independent</option>
-                    <option value="hint_used">Hint used</option>
-                    <option value="viewed_solution">Viewed solution</option>
-                  </select>
-                  <button type="submit" className="btn btn-primary btn-xs" data-testid="dsa-batch-submit-btn">
-                    Match Pattern &amp; Log Qs
-                  </button>
-                </div>
-              </div>
-            </form>
+            {!showAddForm && renderBatchPasteForm()}
           </div>
 
           {/* Full Provider Capability Matrix */}

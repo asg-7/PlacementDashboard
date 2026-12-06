@@ -75,6 +75,22 @@ export function LoadingState({ label = 'Loading...', detail, testId }) {
   );
 }
 
+export function SkeletonBlock({ lines = 3, testId }) {
+  return (
+    <div className="card" aria-busy="true" aria-label="Loading content" data-testid={testId}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        {Array.from({ length: lines }).map((_, idx) => (
+          <div
+            key={idx}
+            className="skeleton-line"
+            style={{ width: idx === 0 ? '45%' : idx === lines - 1 ? '72%' : '100%' }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function EmptyState({ title, description, actionLabel, onAction, secondaryAction, testId }) {
   return (
     <div className="card mvp-empty" data-testid={testId}>

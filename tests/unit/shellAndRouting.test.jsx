@@ -26,7 +26,7 @@ import {
 } from '../../src/shell/routes';
 
 describe('Unit 01 — Routing helpers & data-access boundary', () => {
-  it('parses valid primary, secondary, empty, and unknown route hashes safely', () => {
+  it('parses valid primary, secondary, aliased, empty, and unknown route hashes safely', () => {
     expect(parseRouteFromHash('')).toEqual({ routeId: DEFAULT_ROUTE, isUnknown: false, requestedSegment: '' });
     expect(parseRouteFromHash('#/')).toEqual({ routeId: DEFAULT_ROUTE, isUnknown: false, requestedSegment: '' });
 
@@ -38,6 +38,21 @@ describe('Unit 01 — Routing helpers & data-access boundary', () => {
       });
       expect(formatRouteHash(r.id)).toBe(`#/${r.id}`);
     }
+
+    expect(parseRouteFromHash('#/outreach')).toEqual({
+      routeId: 'applications',
+      isUnknown: false,
+      requestedSegment: 'outreach',
+      aliasFrom: 'outreach'
+    });
+    expect(parseRouteFromHash('#/preparation')).toEqual({
+      routeId: 'today',
+      isUnknown: false,
+      requestedSegment: 'preparation',
+      aliasFrom: 'preparation'
+    });
+    expect(formatRouteHash('outreach')).toBe('#/applications?tab=outreach');
+    expect(formatRouteHash('preparation')).toBe('#/today?panel=study');
 
     expect(parseRouteFromHash('#/does-not-exist')).toEqual({
       routeId: DEFAULT_ROUTE,
@@ -210,5 +225,22 @@ describe('Unit 01 — Application shell navigation & honest placeholders', () =>
     render(<App />);
     expect(screen.getByTestId('unknown-route-banner')).toBeInTheDocument();
     expect(screen.getByTestId('nav-today')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('supports collapsible sidebar, Ctrl+K command palette, and Ctrl+J AI drawer', () => {
+    render(<App />);
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(sidebar).not.toHaveClass('collapsed');
+
+    fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
+    expect(sidebar).toHaveClass('collapsed');
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.getByTestId('command-palette')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    expect(screen.getByTestId('global-ai-drawer')).toBeInTheDocument();
   });
 });

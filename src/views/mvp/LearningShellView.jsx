@@ -127,6 +127,8 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
   const [videoFilterMap, setVideoFilterMap] = useState({});
   const [videoSortMap, setVideoSortMap] = useState({});
   const [undoSnapshot, setUndoSnapshot] = useState(null); // { playlistId, items }
+  const [expandedPlaylistId, setExpandedPlaylistId] = useState(null);
+  const [directoryExpanded, setDirectoryExpanded] = useState(false);
 
   // Link verification & YouTube resolver state
   const [checkingResourceId, setCheckingResourceId] = useState(null);
@@ -654,9 +656,9 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
   return (
     <div className="mvp-page" data-testid="view-learning-shell">
       <PageHeader
-        gate="Gate 2 · Learning & Interview Preparation"
+        gate="Skill Building & Roadmaps"
         title="Learning Roadmap & Playlist Progress"
-        subtitle="YouTube to-do checklists with exact-video links, hyperlinked subject roadmaps, Practice Hub, Library, Community evidence, and Projects build link."
+        subtitle="Continue watching YouTube checklists with exact-video links, track 18 roadmap subjects, practice sheets, and verified resources."
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
@@ -682,8 +684,13 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
               Load Starter Roadmap ({LEARNING_SUBJECTS.length} Subjects)
             </button>
             {onNavigate && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('preparation')}>
-                Study Timer
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('projects')}
+                data-testid="learning-projects-shortcut"
+              >
+                Projects →
               </button>
             )}
           </div>
@@ -708,11 +715,11 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         />
       )}
 
-      {/* 6 REQUIRED SUB-TABS (Playlists is default landing view) */}
-      <div className="mvp-pill-row" role="tablist" aria-label="Learning sections">
+      {/* 5 CLEAN UNDERLINE TABS (Playlists is default landing view) */}
+      <div className="ui-tabs" role="tablist" aria-label="Learning sections">
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'playlists' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'playlists' ? 'active' : ''}`}
           onClick={() => setSubTab('playlists')}
           data-testid="learning-tab-playlists"
         >
@@ -720,7 +727,7 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'roadmap' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'roadmap' ? 'active' : ''}`}
           onClick={() => setSubTab('roadmap')}
           data-testid="learning-tab-roadmap"
         >
@@ -728,7 +735,7 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'practice' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'practice' ? 'active' : ''}`}
           onClick={() => setSubTab('practice')}
           data-testid="learning-tab-practice"
         >
@@ -736,7 +743,7 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'library' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'library' ? 'active' : ''}`}
           onClick={() => setSubTab('library')}
           data-testid="learning-tab-library"
         >
@@ -744,19 +751,11 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'community' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'community' ? 'active' : ''}`}
           onClick={() => setSubTab('community')}
           data-testid="learning-tab-community"
         >
           Community (Reddit)
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${subTab === 'build' ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setSubTab('build')}
-          data-testid="learning-tab-build"
-        >
-          Build (Projects)
         </button>
       </div>
 
@@ -862,8 +861,83 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
       )}
 
       {/* SUB-TAB 1 (DEFAULT): PLAYLISTS (TO-DO) */}
-      {subTab === 'playlists' && (
+      {subTab === 'playlists' && (() => {
+        const showDirectoryPanel = playlists.length === 0 || directoryExpanded;
+        const activePlaylists = playlists
+          .map((pl) => ({ pl, progress: computePlaylistProgress(pl.id, playlistVideos) }))
+          .filter((x) => x.progress.percentage < 100 || playlists.length <= 3)
+          .slice(0, 3);
+        const effectiveExpandedId =
+          expandedPlaylistId !== null
+            ? expandedPlaylistId
+            : playlists.length === 1
+              ? playlists[0]?.id
+              : null;
+
+        return (
         <div className="mvp-stack">
+          {/* CONTINUE LEARNING HERO (When >= 1 tracked playlist exists) */}
+          {playlists.length > 0 && (
+            <div className="card" data-testid="continue-learning-hero">
+              <div className="card-header-row" style={{ marginBottom: '10px' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Continue Learning</h3>
+                  <p className="mvp-muted-note">
+                    Resume your active playlists cleanly at the exact next video (`resourceId + videoId` persisted locally).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => setDirectoryExpanded((p) => !p)}
+                  aria-expanded={showDirectoryPanel}
+                  data-testid="toggle-playlist-directory-btn"
+                >
+                  {showDirectoryPanel ? 'Hide Import & Creators' : '+ Add Playlist / Creator Directory'}
+                </button>
+              </div>
+              <div className="mvp-grid-2">
+                {activePlaylists.map(({ pl, progress }) => {
+                  const nextUrl = progress.nextUpVideo ? buildExactVideoUrl(progress.nextUpVideo, pl.url) : '';
+                  return (
+                    <div key={`hero-${pl.id}`} className="mvp-checkpoint-card" style={{ padding: '12px 14px' }}>
+                      <div className="mvp-job-top">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <strong>{pl.title}</strong>
+                          <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '2px' }}>
+                            {progress.completedCount} of {progress.total} videos completed ({progress.percentage}%)
+                          </div>
+                          <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '2px' }}>
+                            Next: <strong>{progress.nextUpVideo ? progress.nextUpVideo.title : 'Ready for next video'}</strong>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                          {nextUrl && (
+                            <a className="btn btn-primary btn-xs" href={nextUrl} target="_blank" rel="noreferrer">
+                              Resume Next ↗
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => setExpandedPlaylistId(pl.id)}
+                          >
+                            Checklist
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ marginTop: '8px', height: '5px', background: 'var(--bg1)', borderRadius: '4px', overflow: 'hidden' }}>
+                        <div style={{ width: `${progress.percentage}%`, height: '100%', background: 'var(--electric)' }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {showDirectoryPanel && (
+          <div className="mvp-stack">
           <div className="card">
             <div className="mvp-banner mvp-banner-info" style={{ marginBottom: '12px' }}>
               <div>
@@ -1000,6 +1074,8 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
                 })}
             </div>
           </div>
+          </div>
+          )}
 
           {undoSnapshot && (
             <div className="mvp-banner mvp-banner-info" data-testid="playlist-undo-banner">
@@ -1029,6 +1105,7 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
           ) : (
             playlists.map((pl) => {
               const progress = computePlaylistProgress(pl.id, playlistVideos);
+              const isPlaylistExpanded = effectiveExpandedId === pl.id;
               const hideDone = Boolean(hideCompletedMap[pl.id]);
               const vSearch = (videoSearchMap[pl.id] || '').trim().toLowerCase();
               const vFilter = videoFilterMap[pl.id] || 'all';
@@ -1076,6 +1153,14 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
                       )}
                     </div>
                     <div className="mvp-job-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => setExpandedPlaylistId(isPlaylistExpanded ? '__none__' : pl.id)}
+                        aria-expanded={isPlaylistExpanded}
+                      >
+                        {isPlaylistExpanded ? 'Collapse Videos' : `Expand Checklist (${progress.total})`}
+                      </button>
                       {resumeUrl && (
                         <a className="btn btn-primary btn-xs" href={resumeUrl} target="_blank" rel="noreferrer" data-testid={`playlist-resume-${pl.id}`}>
                           Resume Next ↗
@@ -1113,6 +1198,8 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
                     />
                   </div>
 
+                  {isPlaylistExpanded && (
+                  <>
                   {/* Filters, Search, Sort & Hide Completed */}
                   <div className="mvp-filters-row" style={{ marginTop: '8px' }}>
                     <input
@@ -1298,12 +1385,15 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
                       })}
                     </ul>
                   )}
+                  </>
+                  )}
                 </div>
               );
             })
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* SUB-TAB 2: ROADMAP (EVERY SUBJECT & TOPIC WITH HYPERLINKS) */}
       {subTab === 'roadmap' && (
@@ -1912,27 +2002,6 @@ export default function LearningShellView({ state, mutateState, addToast, onNavi
         </div>
       )}
 
-      {/* SUB-TAB 6: BUILD (SHORTCUT TO PROJECTS TAB) */}
-      {subTab === 'build' && (
-        <div className="card" data-testid="learning-build-shortcut">
-          <h3>Build Real Projects to Prove Learning</h3>
-          <p className="mvp-muted-note">
-            Watching tutorials alone does not prove placement readiness. Open the Projects tab to inspect your 19 GitHub repositories (`asg-7`), complete checklists, and link projects to Learning subjects.
-          </p>
-          <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {onNavigate && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onNavigate('projects')}
-                data-testid="open-projects-from-build-btn"
-              >
-                Open Projects Tab ({(state?.projects || []).length} tracked) →
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

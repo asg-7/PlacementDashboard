@@ -4,103 +4,139 @@ export const PRIMARY_ROUTES = [
   {
     id: 'today',
     label: 'Today',
-    gate: 'Placement Coach',
-    description: 'Daily operating dashboard, weekly targets, and cross-gate next actions.'
+    section: 'top',
+    gate: 'Command Centre',
+    description: 'Daily priorities, weekly targets, time allocation, and cross-gate next actions.'
   },
   {
     id: 'jobs',
     label: 'Jobs',
-    gate: 'Gate 1 · Opportunity Intelligence',
-    description: 'Job discovery, manual/URL capture, eligibility classification, and ATS feeds.'
+    section: 'career',
+    gate: 'Opportunity Intelligence',
+    description: 'Top 10 daily shortlist, job discovery, URL/alert capture, and local AI matching.'
   },
   {
     id: 'applications',
     label: 'Applications',
-    gate: 'Gate 4 · Placement Execution',
-    description: 'Application pipeline, follow-ups, interviews, and offer comparison.'
+    section: 'career',
+    gate: 'Execution & Outreach',
+    description: 'Application Kanban pipeline, offers comparison, and outreach/referral contacts.'
+  },
+  {
+    id: 'opportunities',
+    label: 'Hackathons & Events',
+    section: 'career',
+    gate: 'Events & Competitions',
+    description: 'Verified hackathons, competitions, and calendar export.'
   },
   {
     id: 'dsa',
-    label: 'DSA',
-    gate: 'Gate 2 · Learning & Interview Prep',
-    description: 'Canonical DSA problems, attempt history, pattern health, and spaced revisions.'
+    label: 'DSA & SQL',
+    section: 'preparation',
+    gate: 'Problem Solving',
+    description: 'Visual DSA & SQL mind maps, pattern health, spaced revisions, and platform sync.'
   },
   {
     id: 'learning',
     label: 'Learning',
-    gate: 'Gate 2 · Learning & Interview Prep',
-    description: 'Beginner-first roadmap, verified resources, and playlist video progress.'
+    section: 'preparation',
+    gate: 'Skill Building',
+    description: 'Active YouTube playlists, 18-subject roadmap, practice hub, and verified resources.'
   },
   {
     id: 'projects',
     label: 'Projects',
-    gate: 'Gate 3 · Projects, Portfolio & Credentials',
-    description: 'Project inventory, portfolio-readiness checklist, and credentials.'
-  },
-  {
-    id: 'connections',
-    label: 'Connections',
-    gate: 'Gate 1 & 4 · Source Health',
-    description: 'Source health, ATS feeds, manual capture channels, and backup status.'
+    section: 'preparation',
+    gate: 'Portfolio & Credentials',
+    description: 'GitHub repositories, 12-item portfolio showcase gate, and verified credentials.'
   }
 ];
 
 export const SECONDARY_ROUTES = [
   {
-    id: 'outreach',
-    label: 'Outreach',
-    gate: 'Gate 4 · Lightweight Outreach',
-    description: 'Manual alumni and referral outreach tracker.'
-  },
-  {
-    id: 'preparation',
-    label: 'Preparation',
-    gate: 'Gate 2 · Quick Study Log',
-    description: 'Study timer, quick DSA log, study tasks, and minimum-day actions.'
-  },
-  {
-    id: 'opportunities',
-    label: 'Opportunities',
-    gate: 'Gate 1 · Events & Hackathons',
-    description: 'Verified hackathons, competitions, and calendar export.'
+    id: 'connections',
+    label: 'Sources & Connections',
+    section: 'system',
+    gate: 'Feed Health',
+    description: 'ATS board health, company seed registry, and honest channel capabilities.'
   },
   {
     id: 'settings',
-    label: 'Settings',
-    gate: 'System · Profile & Backups',
-    description: 'Candidate profile settings, JSON export/restore, and storage diagnostics.'
+    label: 'Settings & Backup',
+    section: 'system',
+    gate: 'System & Sync',
+    description: 'Account sync hub, CV profile, local AI status, and JSON export/restore.'
   }
 ];
 
 export const ALL_ROUTES = [...PRIMARY_ROUTES, ...SECONDARY_ROUTES];
 
+export const SIDEBAR_SECTIONS = [
+  {
+    id: 'top',
+    label: null,
+    items: ALL_ROUTES.filter((r) => r.section === 'top')
+  },
+  {
+    id: 'career',
+    label: 'Career',
+    items: ALL_ROUTES.filter((r) => r.section === 'career')
+  },
+  {
+    id: 'preparation',
+    label: 'Preparation',
+    items: ALL_ROUTES.filter((r) => r.section === 'preparation')
+  },
+  {
+    id: 'system',
+    label: 'System',
+    items: ALL_ROUTES.filter((r) => r.section === 'system')
+  }
+];
+
+export const ROUTE_ALIASES = {
+  outreach: { routeId: 'applications', defaultParams: { tab: 'outreach' } },
+  preparation: { routeId: 'today', defaultParams: { panel: 'study' } }
+};
+
 const ROUTE_MAP = new Map(ALL_ROUTES.map((r) => [r.id, r]));
 
 export function getRouteMeta(routeId) {
+  const aliased = ROUTE_ALIASES[routeId];
+  if (aliased) {
+    return ROUTE_MAP.get(aliased.routeId) || ROUTE_MAP.get(DEFAULT_ROUTE);
+  }
   return ROUTE_MAP.get(routeId) || ROUTE_MAP.get(DEFAULT_ROUTE);
 }
 
 export function formatRouteHash(routeId, params = null) {
-  const validId = ROUTE_MAP.has(routeId) ? routeId : DEFAULT_ROUTE;
-  if (params && typeof params === 'object') {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
-    }
-    const queryStr = qs.toString();
-    return queryStr ? `#/${validId}?${queryStr}` : `#/${validId}`;
+  const aliased = ROUTE_ALIASES[routeId];
+  const validId = aliased ? aliased.routeId : ROUTE_MAP.has(routeId) ? routeId : DEFAULT_ROUTE;
+  const mergedParams = {
+    ...(aliased ? aliased.defaultParams : {}),
+    ...(params && typeof params === 'object' ? params : {})
+  };
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(mergedParams)) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
   }
-  return `#/${validId}`;
+  const queryStr = qs.toString();
+  return queryStr ? `#/${validId}?${queryStr}` : `#/${validId}`;
 }
 
 export function parseRouteParamsFromHash(hash = '') {
   const raw = String(hash || '');
   const qIdx = raw.indexOf('?');
-  if (qIdx === -1) return {};
-  const qs = new URLSearchParams(raw.slice(qIdx + 1));
+  const qs = qIdx !== -1 ? new URLSearchParams(raw.slice(qIdx + 1)) : new URLSearchParams();
   const out = {};
   for (const [k, v] of qs.entries()) {
     out[k] = v;
+  }
+
+  const normalized = raw.replace(/^#\/?/, '').split(/[/?]/)[0].trim().toLowerCase();
+  const aliased = ROUTE_ALIASES[normalized];
+  if (aliased?.defaultParams) {
+    return { ...aliased.defaultParams, ...out };
   }
   return out;
 }
@@ -114,6 +150,15 @@ export function parseRouteFromHash(hash = '') {
   const normalized = raw.replace(/^#\/?/, '').split(/[/?]/)[0].trim().toLowerCase();
   if (!normalized) {
     return { routeId: DEFAULT_ROUTE, isUnknown: false, requestedSegment: '' };
+  }
+
+  if (ROUTE_ALIASES[normalized]) {
+    return {
+      routeId: ROUTE_ALIASES[normalized].routeId,
+      isUnknown: false,
+      requestedSegment: normalized,
+      aliasFrom: normalized
+    };
   }
 
   if (ROUTE_MAP.has(normalized)) {

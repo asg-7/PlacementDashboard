@@ -33,7 +33,7 @@ const ENROLLMENT_OPTIONS = [
 ];
 
 export default function ProjectsShellView({ state, mutateState, addToast, onNavigate }) {
-  const [subTab, setSubTab] = useState('projects'); // projects | post_mvp | credentials
+  const [subTab, setSubTab] = useState('projects'); // projects | preview | post_mvp | credentials
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [decisionFilter, setDecisionFilter] = useState('all');
@@ -41,6 +41,7 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
   const [deployedFilter, setDeployedFilter] = useState('all');
   const [resumeFilter, setResumeFilter] = useState('all');
   const [riskFilter, setRiskFilter] = useState('all');
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [githubSyncResults, setGithubSyncResults] = useState(null);
   const [editingProject, setEditingProject] = useState(null);
@@ -360,18 +361,26 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
       </div>
 
       {/* SUBTABS */}
-      <div className="mvp-pill-row" role="tablist">
+      <div className="ui-tabs" role="tablist" aria-label="Projects and portfolio sections">
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'projects' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'projects' ? 'active' : ''}`}
           onClick={() => setSubTab('projects')}
           data-testid="projects-tab-inventory"
         >
-          Project Inventory &amp; Checklist ({projects.length})
+          Inventory ({projects.length})
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'post_mvp' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'preview' ? 'active' : ''}`}
+          onClick={() => setSubTab('preview')}
+          data-testid="projects-tab-preview"
+        >
+          Portfolio Preview ({Math.min(5, resumeReadyCount)}/5)
+        </button>
+        <button
+          type="button"
+          className={`ui-tab ${subTab === 'post_mvp' ? 'active' : ''}`}
           onClick={() => setSubTab('post_mvp')}
           data-testid="projects-tab-postmvp"
         >
@@ -379,7 +388,7 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${subTab === 'credentials' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`ui-tab ${subTab === 'credentials' ? 'active' : ''}`}
           onClick={() => setSubTab('credentials')}
           data-testid="projects-tab-credentials"
         >
@@ -506,45 +515,90 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
           )}
 
           <div className="card">
-            <div className="mvp-filters-row" style={{ marginTop: 0 }}>
-              <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
-                <option value="all">All Priorities ({projects.length})</option>
-                {PROJECT_PRIORITY_GROUPS.map((g) => (
-                  <option key={g.id} value={g.id}>{g.label}</option>
-                ))}
-              </select>
-              <select value={decisionFilter} onChange={(e) => setDecisionFilter(e.target.value)} aria-label="Filter by decision">
-                <option value="all">All Decisions</option>
-                {PROJECT_DECISIONS.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-              <select value={languageFilter} onChange={(e) => setLanguageFilter(e.target.value)} aria-label="Filter by language">
-                <option value="all">All Languages</option>
-                {availableLanguages.map((lang) => (
-                  <option key={lang} value={lang}>{lang}</option>
-                ))}
-              </select>
-              <select value={deployedFilter} onChange={(e) => setDeployedFilter(e.target.value)} aria-label="Filter by deployment">
-                <option value="all">Deployed &amp; Local</option>
-                <option value="deployed">Deployed (Live URL)</option>
-                <option value="not_deployed">Not Deployed</option>
-              </select>
-              <select value={resumeFilter} onChange={(e) => setResumeFilter(e.target.value)} aria-label="Filter by resume readiness">
-                <option value="all">All Resume States</option>
-                <option value="resume_ready">Resume-Ready Only ({resumeReadyCount})</option>
-              </select>
-              <select value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)} aria-label="Filter by risk flag">
-                <option value="all">All Risk States</option>
-                <option value="risk">Flagged (Confidential / Oversized)</option>
-              </select>
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                <option value="all">All Statuses</option>
-                {PROJECT_STATUSES.map((st) => (
-                  <option key={st} value={st}>{st}</option>
-                ))}
-              </select>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+              <div className="mvp-pill-row">
+                <button
+                  type="button"
+                  className={`btn btn-xs ${resumeFilter === 'all' && riskFilter === 'all' && statusFilter === 'all' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => {
+                    setResumeFilter('all');
+                    setRiskFilter('all');
+                    setStatusFilter('all');
+                  }}
+                >
+                  All ({projects.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${resumeFilter === 'resume_ready' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => {
+                    setResumeFilter(resumeFilter === 'resume_ready' ? 'all' : 'resume_ready');
+                    setRiskFilter('all');
+                  }}
+                >
+                  Resume-Ready ({resumeReadyCount})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${statusFilter === 'Portfolio ready' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => setStatusFilter(statusFilter === 'Portfolio ready' ? 'all' : 'Portfolio ready')}
+                >
+                  Portfolio Ready ({portfolioReadyCount})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-xs ${riskFilter === 'risk' ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => {
+                    setRiskFilter(riskFilter === 'risk' ? 'all' : 'risk');
+                    setResumeFilter('all');
+                  }}
+                >
+                  Privacy / Size Flagged
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => setMoreFiltersOpen((p) => !p)}
+                aria-expanded={moreFiltersOpen}
+              >
+                More Filters {moreFiltersOpen ? '▴' : '▾'}
+              </button>
             </div>
+
+            {moreFiltersOpen && (
+              <div className="mvp-filters-row" style={{ marginTop: 0, marginBottom: '10px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
+                <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+                  <option value="all">All Priorities ({projects.length})</option>
+                  {PROJECT_PRIORITY_GROUPS.map((g) => (
+                    <option key={g.id} value={g.id}>{g.label}</option>
+                  ))}
+                </select>
+                <select value={decisionFilter} onChange={(e) => setDecisionFilter(e.target.value)} aria-label="Filter by decision">
+                  <option value="all">All Decisions</option>
+                  {PROJECT_DECISIONS.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+                <select value={languageFilter} onChange={(e) => setLanguageFilter(e.target.value)} aria-label="Filter by language">
+                  <option value="all">All Languages</option>
+                  {availableLanguages.map((lang) => (
+                    <option key={lang} value={lang}>{lang}</option>
+                  ))}
+                </select>
+                <select value={deployedFilter} onChange={(e) => setDeployedFilter(e.target.value)} aria-label="Filter by deployment">
+                  <option value="all">Deployed &amp; Local</option>
+                  <option value="deployed">Deployed (Live URL)</option>
+                  <option value="not_deployed">Not Deployed</option>
+                </select>
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                  <option value="all">All Statuses</option>
+                  {PROJECT_STATUSES.map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {filteredProjects.length === 0 ? (
               <div style={{ marginTop: '12px' }}>
@@ -818,7 +872,112 @@ export default function ProjectsShellView({ state, mutateState, addToast, onNavi
         </div>
       )}
 
-      {/* TAB 2: POST-MVP SHORTLIST & LABLEDGER/SHEETGUARD GATING */}
+      {/* TAB 2: PORTFOLIO PREVIEW / RESUME SHOWCASE */}
+      {subTab === 'preview' && (() => {
+        const showcase = projects.filter((p) => p.resumeReady).slice(0, 5);
+        return (
+          <div className="mvp-stack" data-testid="portfolio-preview-panel">
+            <div className="card">
+              <div className="card-header-row">
+                <div>
+                  <h3 style={{ margin: 0 }}>Portfolio Preview &amp; Resume Showcase ({Math.min(5, resumeReadyCount)}/5)</h3>
+                  <p className="mvp-muted-note">
+                    Recruiter-facing view of your strongest selected projects. Unaudited repositories (&ldquo;Not enough data&rdquo;) are never labeled resume-ready.
+                  </p>
+                </div>
+                <span className={`mvp-badge mvp-badge-${resumeReadyCount > 5 ? 'warn' : resumeReadyCount > 0 ? 'likely_eligible' : 'neutral'}`}>
+                  {resumeReadyCount}/5 marked Resume-Ready
+                </span>
+              </div>
+              {resumeReadyCount > 5 && (
+                <StateBanner
+                  tone="warn"
+                  title="Resume Cap Advisory"
+                  message={`You have ${resumeReadyCount} projects marked Resume-Ready. Narrow down to your top <= 5 strongest verified projects for placement resumes.`}
+                />
+              )}
+            </div>
+
+            {showcase.length === 0 ? (
+              <EmptyState
+                title="0/5 Resume-Ready projects selected yet"
+                description="Audit a repository in Inventory, verify its 12-item checklist and privacy check, then toggle Resume-Ready to preview it here."
+                actionLabel="Open Project Inventory"
+                onAction={() => setSubTab('projects')}
+              />
+            ) : (
+              showcase.map((proj) => {
+                const readiness = evaluatePortfolioReadiness(proj);
+                const decisionEval = evaluateProjectDecisionScore(proj);
+                const completedMs = milestones.filter((m) => m.projectId === proj.id && m.status === 'completed');
+                const stackList = Array.isArray(proj.techStack) && proj.techStack.length > 0
+                  ? proj.techStack
+                  : proj.primaryLanguage
+                    ? [proj.primaryLanguage]
+                    : [];
+                return (
+                  <div key={`prev-${proj.id}`} className="card" data-testid={`portfolio-showcase-card-${proj.id}`}>
+                    <div className="mvp-job-top">
+                      <div>
+                        <div className="mvp-job-title-row">
+                          <strong>{proj.name}</strong>
+                          <span className={`mvp-badge mvp-badge-${readiness.ready ? 'likely_eligible' : 'warn'}`}>
+                            {readiness.completedCount}/{readiness.totalCount} Gate Checklist
+                          </span>
+                          <span className="mvp-badge mvp-badge-neutral">{proj.status}</span>
+                          {decisionEval.label === 'Not enough data' && (
+                            <span className="mvp-badge mvp-badge-warn">Not enough data — audit required</span>
+                          )}
+                          {proj.hasConfidentialDataWarning && !proj.privacyReviewed && (
+                            <span className="mvp-badge mvp-badge-not_eligible">Confidential Data Unreviewed</span>
+                          )}
+                        </div>
+                        {proj.description && (
+                          <p className="mvp-muted-note" style={{ marginTop: '6px' }}>{proj.description}</p>
+                        )}
+                        <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                          Verified Stack: <strong>{stackList.length > 0 ? stackList.join(', ') : 'Unverified'}</strong>
+                        </div>
+                      </div>
+                      <div className="mvp-job-actions">
+                        {proj.repoUrl && (
+                          <a className="btn btn-ghost btn-xs" href={proj.repoUrl} target="_blank" rel="noreferrer">
+                            GitHub Repo ↗
+                          </a>
+                        )}
+                        {(proj.liveUrl || proj.demoUrl) && (
+                          <a className="btn btn-primary btn-xs" href={proj.liveUrl || proj.demoUrl} target="_blank" rel="noreferrer">
+                            Live Demo ↗
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mvp-elig-box" style={{ marginTop: '10px' }}>
+                      <strong>Evidence-Grounded Resume Bullet Draft:</strong>
+                      <ul className="mvp-task-list" style={{ marginTop: '4px' }}>
+                        <li style={{ fontSize: '12.5px' }}>
+                          Built <strong>{proj.name}</strong>
+                          {stackList.length > 0 ? ` using ${stackList.join(', ')}` : ''}
+                          {proj.description ? ` — ${proj.description}` : ' (add a verified project summary in Inventory to sharpen this bullet).'}
+                        </li>
+                        {completedMs.slice(0, 2).map((ms) => (
+                          <li key={ms.id} style={{ fontSize: '12.5px' }}>
+                            Delivered milestone: <strong>{ms.title}</strong>
+                            {ms.evidenceUrl ? ` (${ms.evidenceUrl})` : ''}.
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        );
+      })()}
+
+      {/* TAB 3: POST-MVP SHORTLIST & LABLEDGER/SHEETGUARD GATING */}
       {subTab === 'post_mvp' && (
         <div className="mvp-stack" data-testid="post-mvp-shortlist-panel">
           <StateBanner

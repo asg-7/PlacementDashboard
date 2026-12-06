@@ -1,4 +1,5 @@
 import {
+  createApplication,
   createDSAAttempt,
   createDSAProblem,
   createPlatformConnection,
@@ -6,8 +7,10 @@ import {
   normalizeUrlKey
 } from './canonicalModel.js';
 import { normalizePatternName } from './learningAndDsa.js';
+import { parseCsvMatrix } from '../utils/csv.js';
 import { neetcodeTopics } from '../data/neetcode150.js';
 import { dsaPatternsData } from '../data/dsaPatterns.js';
+import { sqlPatternsData } from '../data/sqlPatterns.js';
 
 export const PLATFORM_CONNECTOR_REGISTRY = [
   {
@@ -41,6 +44,22 @@ export const PLATFORM_CONNECTOR_REGISTRY = [
     termsReviewedAt: '2026-12-05',
     failureBehavior: 'Surfaces GitHub API quota/error honestly and preserves previously imported records.',
     capabilitySummary: 'Partial support via your own public NeetCode GitHub Sync repository. Does not scrape neetcode.io.'
+  },
+  {
+    id: 'leethub_github_sync',
+    name: 'LeetCode (via LeetSync / LeetHub GitHub Repo)',
+    domain: 'dsa',
+    supportTier: 'partner',
+    connectionMode: 'public_handle',
+    defaultStatus: 'not_connected',
+    dataTypes: ['Committed LeetCode solution files in your public LeetSync/LeetHub repository', 'Language & canonical pattern mapping'],
+    historyCoverage: 'Pushed GitHub repo solutions only — never claims complete private LeetCode account history unless exported.',
+    runtimeMemoryAvailable: false,
+    percentileAvailable: false,
+    rateLimitPolicy: 'GitHub REST API unauthenticated quota (uses ETag caching)',
+    termsReviewedAt: '2026-12-06',
+    failureBehavior: 'Surfaces GitHub API errors honestly and preserves existing solves & notes.',
+    capabilitySummary: 'Syncs solved LeetCode problems pushed to a configured LeetSync/LeetHub public GitHub repo without cookies or credentials.'
   },
   {
     id: 'leetcode',
@@ -330,18 +349,23 @@ export async function syncCodeforcesAccount(
 
 function buildCanonicalProblemLookup() {
   const lookup = [];
-  const walk = (node, catName) => {
+  const walk = (node, catName, domain = 'dsa') => {
     if (Array.isArray(node.problems)) {
       for (const p of node.problems) {
-        lookup.push({ ...p, inferredPattern: normalizePatternName(catName || node.name) });
+        lookup.push({
+          ...p,
+          domain,
+          inferredPattern: domain === 'sql' ? catName || node.name : normalizePatternName(catName || node.name)
+        });
       }
     }
-    if (Array.isArray(node.children)) node.children.forEach((c) => walk(c, catName));
+    if (Array.isArray(node.children)) node.children.forEach((c) => walk(c, catName, domain));
   };
-  dsaPatternsData.forEach((cat) => walk(cat, cat.name));
+  dsaPatternsData.forEach((cat) => walk(cat, cat.name, 'dsa'));
+  sqlPatternsData.forEach((cat) => walk(cat, cat.name, 'sql'));
   for (const grp of neetcodeTopics) {
     for (const p of grp.problems) {
-      lookup.push({ ...p, inferredPattern: normalizePatternName(p.pattern) });
+      lookup.push({ ...p, domain: 'dsa', inferredPattern: normalizePatternName(p.pattern) });
     }
   }
   return lookup;
@@ -350,6 +374,7 @@ function buildCanonicalProblemLookup() {
 export async function syncNeetcodeGithubRepo(
   repoFullName = 'asg-7/neetcode-submissions',
   {
+    providerId = 'neetcode_github_sync',
     fetchImpl = globalThis.fetch,
     etag = null,
     userConfirmedAcceptedOnly = false
@@ -396,7 +421,8 @@ export async function syncNeetcodeGithubRepo(
       ['c', 'C'],
       ['java', 'Java'],
       ['js', 'JavaScript'],
-      ['ts', 'TypeScript']
+      ['ts', 'TypeScript'],
+      ['sql', 'SQL']
     ]);
 
     const lookup = buildCanonicalProblemLookup();
@@ -412,18 +438,23 @@ export async function syncNeetcodeGithubRepo(
       const lang = codeExts.get(extMatch[1].toLowerCase());
       if (!lang) continue;
 
-      const baseSlug = fileName.replace(/\.[^.]+$/, '').replace(/^\d+[-_.]?/, '').replace(/[-_]+/g, ' ').trim();
+      const parentFolder = parts.length > 1 ? parts[parts.length - 2] : '';
+      const rawNameSource =
+        /^solution|^main|^index/i.test(fileName.replace(/\.[^.]+$/, '')) && parentFolder
+          ? parentFolder
+          : fileName.replace(/\.[^.]+$/, '');
+      const baseSlug = rawNameSource.replace(/^\d+[-_.]?/, '').replace(/[-_]+/g, ' ').trim();
       const slugNorm = baseSlug.toLowerCase();
-      const hit = lookup.find(
-        (p) =>
-          String(p.title || '').toLowerCase() === slugNorm ||
-          String(p.link || '').toLowerCase().includes(slugNorm.replace(/\s+/g, '-'))
-      );
+      const hyphenSlug = slugNorm.replace(/\s+/g, '-');
+      const hit =
+        lookup.find((p) => String(p.title || '').trim().toLowerCase() === slugNorm) ||
+        lookup.find((p) => String(p.link || '').toLowerCase().endsWith(`/problems/${hyphenSlug}/`)) ||
+        lookup.find((p) => String(p.link || '').toLowerCase().includes(hyphenSlug));
 
       submissions.push({
         submission: createPlatformSubmission({
-          id: `neetcode_github_sync:${item.path}`,
-          provider: 'neetcode_github_sync',
+          id: `${providerId}:${item.path}`,
+          provider: providerId,
           externalSubmissionId: item.path,
           externalAccountId: cleanRepo,
           externalProblemId: hit?.id || item.path,
@@ -445,11 +476,13 @@ export async function syncNeetcodeGithubRepo(
         problemMeta: {
           id: hit?.id,
           canonicalProblemId: hit?.id,
+          domain: hit?.domain || (lang === 'SQL' ? 'sql' : 'dsa'),
           platform: 'LeetCode',
           platformId: hit?.id || '',
           title: hit?.title || baseSlug,
           url: hit?.link || '',
-          primaryPattern: hit?.inferredPattern || 'Arrays & Hashing'
+          primaryPattern: hit?.inferredPattern || (lang === 'SQL' ? 'Query foundations' : 'Arrays & Hashing'),
+          matchedConfidence: hit ? 'exact' : 'uncertain'
         }
       });
     }
@@ -463,7 +496,7 @@ export async function syncNeetcodeGithubRepo(
       syncedAt: nowIso
     };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Unable to sync NeetCode GitHub repository.' };
+    return { ok: false, error: err?.message || 'Unable to sync GitHub solutions repository.' };
   }
 }
 
@@ -480,15 +513,21 @@ export function parseUserExportSubmissions(rawText = '', provider = 'leetcode') 
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       const json = JSON.parse(trimmed);
-      const list = Array.isArray(json) ? json : Array.isArray(json.submissions) ? json.submissions : [json];
+      const list = Array.isArray(json)
+        ? json
+        : Array.isArray(json.submissions)
+          ? json.submissions
+          : Array.isArray(json.models)
+            ? json.models
+            : [json];
       for (let i = 0; i < list.length; i += 1) {
         const r = list[i] || {};
-        const title = String(r.title || r.problemTitle || r.name || '').trim();
+        const title = String(r.title || r.problemTitle || r.challenge_name || r.challenge || r.name || '').trim();
         if (!title) continue;
         parsedRows.push({
           title,
-          url: r.url || r.link || '',
-          externalSubmissionId: String(r.id || r.submissionId || `${title.toLowerCase()}-${r.submittedAt || i}`),
+          url: r.url || r.link || (r.challenge_slug ? `https://www.hackerrank.com/challenges/${r.challenge_slug}/problem` : ''),
+          externalSubmissionId: String(r.id || r.submissionId || `${title.toLowerCase()}-${r.submittedAt || r.created_at || i}`),
           language: r.language || r.lang || 'Python',
           verdict: r.verdict || r.status || 'Accepted',
           accepted: r.accepted !== undefined ? Boolean(r.accepted) : String(r.verdict || r.status || 'Accepted').toLowerCase().includes('accept'),
@@ -496,7 +535,7 @@ export function parseUserExportSubmissions(rawText = '', provider = 'leetcode') 
           memoryBytes: r.memoryBytes !== undefined && r.memoryBytes !== null && r.memoryBytes !== '' ? Number(r.memoryBytes) : null,
           runtimePercentile: r.runtimePercentile !== undefined && r.runtimePercentile !== null && r.runtimePercentile !== '' ? Number(r.runtimePercentile) : null,
           memoryPercentile: r.memoryPercentile !== undefined && r.memoryPercentile !== null && r.memoryPercentile !== '' ? Number(r.memoryPercentile) : null,
-          submittedAt: r.submittedAt || r.date || nowIso,
+          submittedAt: r.submittedAt || r.created_at || r.date || nowIso,
           primaryPattern: r.primaryPattern || r.pattern || ''
         });
       }
@@ -505,10 +544,28 @@ export function parseUserExportSubmissions(rawText = '', provider = 'leetcode') 
     }
   } else {
     const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const hasHeader = lines[0]?.toLowerCase().includes('title');
+    const hasHeader = lines[0]?.toLowerCase().includes('title') || lines[0]?.toLowerCase().includes('challenge');
     const dataLines = hasHeader ? lines.slice(1) : lines;
     for (let i = 0; i < dataLines.length; i += 1) {
-      const cols = dataLines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+      const line = dataLines[i];
+      if (/^https?:\/\//i.test(line)) {
+        const slugMatch = line.match(/\/(?:problems|challenges)\/([^/?#]+)/i);
+        const derivedTitle = slugMatch ? slugMatch[1].replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : line;
+        parsedRows.push({
+          title: derivedTitle,
+          verdict: 'Accepted',
+          accepted: true,
+          language: cleanProvider === 'hackerrank' && line.toLowerCase().includes('sql') ? 'SQL' : 'Python',
+          runtimeMs: null,
+          runtimePercentile: null,
+          url: line,
+          externalSubmissionId: `${cleanProvider}-url-${i}-${derivedTitle.toLowerCase()}`,
+          submittedAt: nowIso,
+          primaryPattern: ''
+        });
+        continue;
+      }
+      const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
       const title = cols[0];
       if (!title) continue;
       const verdict = cols[1] || 'Accepted';
@@ -533,6 +590,7 @@ export function parseUserExportSubmissions(rawText = '', provider = 'leetcode') 
     const hit = lookup.find(
       (p) => (urlKey && normalizeUrlKey(p.link) === urlKey) || String(p.title || '').toLowerCase() === titleLower
     );
+    const inferredSql = String(row.language || '').toLowerCase() === 'sql' || String(row.url || '').toLowerCase().includes('sql');
     return {
       submission: createPlatformSubmission({
         id: `${cleanProvider}:${row.externalSubmissionId}`,
@@ -556,11 +614,13 @@ export function parseUserExportSubmissions(rawText = '', provider = 'leetcode') 
       problemMeta: {
         id: hit?.id,
         canonicalProblemId: hit?.id,
-        platform: cleanProvider === 'leetcode' ? 'LeetCode' : cleanProvider,
+        domain: hit?.domain || (inferredSql ? 'sql' : 'dsa'),
+        platform: cleanProvider === 'leetcode' ? 'LeetCode' : cleanProvider === 'hackerrank' ? 'HackerRank' : cleanProvider,
         platformId: hit?.id || '',
         title: hit?.title || row.title,
         url: row.url || hit?.link || '',
-        primaryPattern: row.primaryPattern || hit?.inferredPattern || 'Arrays & Hashing'
+        primaryPattern: row.primaryPattern || hit?.inferredPattern || (inferredSql ? 'Query foundations' : 'Arrays & Hashing'),
+        matchedConfidence: hit ? 'exact' : 'uncertain'
       }
     };
   });
@@ -608,7 +668,7 @@ export function importPlatformSubmissionsInDraft(draft, items = [], { provider =
       problem = createDSAProblem({
         id: meta.id || meta.canonicalProblemId,
         canonicalProblemId: meta.canonicalProblemId || meta.id,
-        domain: 'dsa',
+        domain: meta.domain || 'dsa',
         platform: meta.platform || provider,
         platformId: meta.platformId || sub.externalProblemId || '',
         platformIds: meta.platformId ? { [meta.platform || provider]: meta.platformId } : {},
@@ -616,7 +676,7 @@ export function importPlatformSubmissionsInDraft(draft, items = [], { provider =
         title: sub.title || meta.title || 'Imported Problem',
         url: meta.url || sub.sourceUrl || '',
         difficulty: meta.difficulty || 'Medium',
-        primaryPattern: normalizePatternName(meta.primaryPattern || 'Arrays & Hashing'),
+        primaryPattern: meta.domain === 'sql' ? (meta.primaryPattern || 'Query foundations') : normalizePatternName(meta.primaryPattern || 'Arrays & Hashing'),
         language: sub.language || 'Python',
         masteryState: 'not_started',
         platformAccepted: Boolean(sub.accepted),
@@ -625,6 +685,23 @@ export function importPlatformSubmissionsInDraft(draft, items = [], { provider =
       });
       draft.dsaProblems.push(problem);
       newProblems += 1;
+      if (meta.matchedConfidence === 'uncertain') {
+        if (!draft.userPreferences) draft.userPreferences = {};
+        if (!Array.isArray(draft.userPreferences.syncReviewQueue)) draft.userPreferences.syncReviewQueue = [];
+        const qId = `revq-${problem.id}`;
+        if (!draft.userPreferences.syncReviewQueue.some((q) => q.id === qId)) {
+          draft.userPreferences.syncReviewQueue.unshift({
+            id: qId,
+            kind: 'problem_pattern_review',
+            problemId: problem.id,
+            title: problem.title,
+            provider,
+            suggestedPattern: problem.primaryPattern,
+            domain: problem.domain,
+            createdAt: sub.importedAt || new Date().toISOString()
+          });
+        }
+      }
     } else {
       // Update platform facts only; never overwrite user notes, masteryState, or independentSolved
       if (meta.platform && meta.platformId) {
@@ -709,4 +786,105 @@ export function upsertPlatformConnectionInDraft(draft, connectionInput = {}) {
   }
   draft.platformConnections.push(next);
   return next;
+}
+
+/**
+ * Parses official LinkedIn GDPR Data Export CSV files:
+ * - Job Applications.csv (Application Date, Company Name, Job Title, Job Url, Resume Name, Contact Email)
+ * - Saved Jobs.csv (Saved Date, Company Name, Job Title, Job Url)
+ */
+export function parseLinkedInApplicationsCsv(rawText = '') {
+  const matrix = parseCsvMatrix(String(rawText || '').trim());
+  if (!matrix || matrix.length < 2) {
+    return { ok: false, error: 'Upload or paste a LinkedIn Job Applications.csv or Saved Jobs.csv with headers.', rows: [] };
+  }
+  const headers = matrix[0].map((h) => String(h || '').trim().toLowerCase());
+  const idxOf = (candidates) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+
+  const companyIdx = idxOf(['company name', 'company']);
+  const titleIdx = idxOf(['job title', 'title', 'role']);
+  const urlIdx = idxOf(['job url', 'url', 'link']);
+  const appDateIdx = idxOf(['application date', 'applied date']);
+  const savedDateIdx = idxOf(['saved date']);
+  const resumeIdx = idxOf(['resume name', 'resume']);
+  const contactIdx = idxOf(['contact email', 'contact']);
+
+  if (companyIdx === -1 && titleIdx === -1) {
+    return { ok: false, error: 'Missing Company Name or Job Title columns from LinkedIn export.', rows: [] };
+  }
+
+  const rows = [];
+  for (let i = 1; i < matrix.length; i += 1) {
+    const cols = matrix[i];
+    const company = String(cols[companyIdx] ?? '').trim();
+    const role = String(cols[titleIdx] ?? '').trim();
+    if (!company && !role) continue;
+    const jobUrl = urlIdx >= 0 ? String(cols[urlIdx] ?? '').trim() : '';
+    const appDateRaw = appDateIdx >= 0 ? String(cols[appDateIdx] ?? '').trim() : '';
+    const savedDateRaw = savedDateIdx >= 0 ? String(cols[savedDateIdx] ?? '').trim() : '';
+    const isApplied = Boolean(appDateRaw) || (appDateIdx >= 0 && savedDateIdx === -1);
+    const parsedDate = (appDateRaw || savedDateRaw).slice(0, 10);
+
+    rows.push({
+      company: company || 'Unknown Company',
+      role: role || 'Software / Data Role',
+      jobUrl,
+      status: isApplied ? 'Applied' : 'Saved',
+      dateApplied: isApplied ? parsedDate : '',
+      dateSaved: savedDateRaw ? savedDateRaw.slice(0, 10) : parsedDate,
+      resumeVersion: resumeIdx >= 0 ? String(cols[resumeIdx] ?? '').trim() : '',
+      notes: contactIdx >= 0 && cols[contactIdx] ? `LinkedIn contact: ${String(cols[contactIdx]).trim()}` : 'Imported from LinkedIn Data Export CSV',
+      source: 'LinkedIn Export CSV'
+    });
+  }
+
+  return { ok: true, rows };
+}
+
+export function importLinkedInApplicationsInDraft(draft, rows = []) {
+  if (!draft) return { added: 0, skippedDuplicates: 0 };
+  if (!Array.isArray(draft.applications)) draft.applications = [];
+  let added = 0;
+  let skippedDuplicates = 0;
+  const nowIso = new Date().toISOString();
+  const todayIso = nowIso.slice(0, 10);
+
+  for (const row of rows || []) {
+    const urlKey = normalizeUrlKey(row.jobUrl);
+    const exists = draft.applications.some(
+      (a) =>
+        (urlKey && normalizeUrlKey(a.jobUrl) === urlKey) ||
+        (String(a.company || '').trim().toLowerCase() === String(row.company || '').trim().toLowerCase() &&
+          String(a.role || '').trim().toLowerCase() === String(row.role || '').trim().toLowerCase())
+    );
+    if (exists) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    draft.applications.unshift(
+      createApplication({
+        id: `app-li-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        company: row.company,
+        role: row.role,
+        jobUrl: row.jobUrl || '',
+        status: row.status || 'Saved',
+        confirmationStatus: row.status === 'Applied' ? 'user_confirmed' : 'unconfirmed',
+        dateSaved: row.dateSaved || todayIso,
+        dateApplied: row.dateApplied || '',
+        resumeVersion: row.resumeVersion || '',
+        notes: row.notes || 'Imported from LinkedIn Data Export CSV',
+        source: 'LinkedIn Export CSV',
+        statusHistory: [
+          {
+            status: row.status || 'Saved',
+            changedAt: nowIso,
+            note: 'Imported via LinkedIn Data Export CSV in Account Sync Hub'
+          }
+        ]
+      })
+    );
+    added += 1;
+  }
+
+  return { added, skippedDuplicates };
 }

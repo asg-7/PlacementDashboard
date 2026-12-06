@@ -158,6 +158,16 @@ export default function ConnectionsShellView({
         subtitle="Truthful source-health matrix across ATS feeds, coding platforms, SQL practice sources, learning/GitHub providers, and backup safety."
         actions={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {onNavigate && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('settings')}
+                data-testid="connections-open-sync-hub-btn"
+              >
+                Accounts &amp; Integrations Hub →
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"

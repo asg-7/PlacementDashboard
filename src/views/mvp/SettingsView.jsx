@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import AccountSyncHub from '../../components/shared/AccountSyncHub';
 import { ConfirmDialog, StateBanner } from '../../components/shared/StatePatterns';
 import {
   DEFAULT_JOB_SEARCH_PROFILE,
@@ -28,8 +29,10 @@ export default function SettingsView({
   addToast,
   onExportJson,
   downloadTextFile,
-  onReevaluateJobs
+  onReevaluateJobs,
+  onNavigate
 }) {
+  const [settingsTab, setSettingsTab] = useState('all'); // 'all' | 'accounts' | 'ai' | 'backup' | 'career'
   const [newLocation, setNewLocation] = useState('');
   const [legacyKeys] = useState(() => detectLegacyKeys());
   const [restorePreview, setRestorePreview] = useState(null);
@@ -157,6 +160,28 @@ export default function SettingsView({
 
   return (
     <div className="mvp-page">
+      <div className="card" style={{ padding: '12px 18px' }}>
+        <div className="ui-tabs" role="tablist" aria-label="Settings sections">
+          {[
+            { id: 'all', label: 'All Settings' },
+            { id: 'accounts', label: 'Accounts & Integrations' },
+            { id: 'ai', label: 'Local AI, CV & Search Profile' },
+            { id: 'backup', label: 'Backup & Storage' },
+            { id: 'career', label: 'Career & Eligibility Config' }
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`ui-tab ${settingsTab === t.id ? 'active' : ''}`}
+              onClick={() => setSettingsTab(t.id)}
+              data-testid={`settings-tab-${t.id}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* §15 REQUIRED LOCAL-ONLY DISCLOSURE */}
       <div className="mvp-banner mvp-banner-warn" role="note" data-testid="local-storage-disclosure">
         <div>
@@ -167,7 +192,17 @@ export default function SettingsView({
         </button>
       </div>
 
+      {(settingsTab === 'all' || settingsTab === 'accounts') && (
+        <AccountSyncHub
+          state={state}
+          mutateState={mutateState}
+          addToast={addToast}
+          onNavigate={onNavigate}
+        />
+      )}
+
       {/* §1 USER & CAREER CONFIGURATION */}
+      {(settingsTab === 'all' || settingsTab === 'career') && (
       <div className="card">
         <h2>User &amp; Career Configuration</h2>
         <p className="mvp-muted-note">
@@ -486,8 +521,10 @@ export default function SettingsView({
           )}
         </form>
       </div>
+      )}
 
       {/* §15 BACKUP, STORAGE & LEGACY MIGRATION */}
+      {(settingsTab === 'all' || settingsTab === 'backup') && (
       <div className="card">
         <h3>Backup, Storage Usage &amp; Safe Legacy Migration</h3>
         <div className="mvp-muted-note" style={{ marginBottom: '10px' }}>
@@ -664,8 +701,11 @@ export default function SettingsView({
           )}
         </div>
       </div>
+      )}
 
       {/* LOCAL AI (OLLAMA) & MASTER CV PROFILE */}
+      {(settingsTab === 'all' || settingsTab === 'ai') && (
+      <>
       <div className="card" data-testid="settings-local-ai-card">
         <div className="card-header-row">
           <div>
@@ -915,6 +955,8 @@ export default function SettingsView({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ToastNotifier from './components/cockpit/ToastNotifier';
 import RouteErrorBoundary from './components/shared/RouteErrorBoundary';
+import CommandPalette from './components/shared/CommandPalette';
+import AiCoachDrawer from './components/shared/AiCoachDrawer';
 import { StateBanner } from './components/shared/StatePatterns';
 import TodayView from './views/mvp/TodayView';
 import JobsView from './views/mvp/JobsView';
 import ApplicationsView from './views/mvp/ApplicationsView';
-import OutreachView from './views/mvp/OutreachView';
-import PreparationView from './views/mvp/PreparationView';
 import OpportunitiesView from './views/mvp/OpportunitiesView';
 import SettingsView from './views/mvp/SettingsView';
 import DsaShellView from './views/mvp/DsaShellView';
@@ -18,8 +18,7 @@ import initialSourceHealth from '../data/source-health.json';
 import initialFailedFetches from '../data/failed-fetches.json';
 import { runCompanyDiscoveryBatch } from './domain/atsAdapters';
 import {
-  PRIMARY_ROUTES,
-  SECONDARY_ROUTES,
+  SIDEBAR_SECTIONS,
   formatRouteHash,
   getRouteMeta,
   parseRouteFromHash,
@@ -37,12 +36,94 @@ import {
   shouldShowWelcomeBack
 } from './services/dataAccess';
 
-function handleHorizontalNavKeyDown(e, items, currentIndex) {
-  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+function NavIcon({ routeId }) {
+  const props = {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.85,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': 'true'
+  };
+  switch (routeId) {
+    case 'today':
+      return (
+        <svg {...props}>
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M16 2v4M8 2v4M3 10h18" />
+        </svg>
+      );
+    case 'jobs':
+      return (
+        <svg {...props}>
+          <rect x="2" y="7" width="20" height="14" rx="2" />
+          <path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" />
+        </svg>
+      );
+    case 'applications':
+      return (
+        <svg {...props}>
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+          <rect x="9" y="3" width="6" height="4" rx="1" />
+          <path d="M9 12h6M9 16h4" />
+        </svg>
+      );
+    case 'opportunities':
+      return (
+        <svg {...props}>
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M6 4h12v7a6 6 0 0 1-12 0V4z" />
+          <path d="M12 17v4M8 21h8" />
+        </svg>
+      );
+    case 'dsa':
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="5" r="2.5" />
+          <circle cx="6" cy="18" r="2.5" />
+          <circle cx="18" cy="18" r="2.5" />
+          <path d="M10.5 7 7 15.5M13.5 7 17 15.5M8.5 18h7" />
+        </svg>
+      );
+    case 'learning':
+      return (
+        <svg {...props}>
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+        </svg>
+      );
+    case 'projects':
+      return (
+        <svg {...props}>
+          <path d="M12 2 3 7l9 5 9-5-9-5z" />
+          <path d="m3 12 9 5 9-5M3 17l9 5 9-5" />
+        </svg>
+      );
+    case 'connections':
+      return (
+        <svg {...props}>
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      );
+  }
+}
+
+function handleVerticalNavKeyDown(e, items, currentIndex) {
+  if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
   e.preventDefault();
   let nextIdx = currentIndex;
-  if (e.key === 'ArrowRight') nextIdx = (currentIndex + 1) % items.length;
-  else if (e.key === 'ArrowLeft') nextIdx = (currentIndex - 1 + items.length) % items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (currentIndex + 1) % items.length;
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') nextIdx = (currentIndex - 1 + items.length) % items.length;
   else if (e.key === 'Home') nextIdx = 0;
   else if (e.key === 'End') nextIdx = items.length - 1;
   const target = items[nextIdx];
@@ -58,8 +139,10 @@ export default function App() {
     initialRoute.isUnknown ? initialRoute.requestedSegment : ''
   );
   const [routeResetKey, setRouteResetKey] = useState(0);
-  const primaryNavRef = useRef(null);
-  const secondaryNavRef = useRef(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const sidebarNavRef = useRef(null);
 
   // Evaluate welcome-back (>48h) against stored lastVisitedAt before updating timestamp
   const [initialBundle] = useState(() => {
@@ -90,13 +173,16 @@ export default function App() {
   const [storageError, setStorageError] = useState(initialBundle.loadWarning);
   const skipNextSaveRef = useRef(initialBundle.skipInitialSave);
   const [toast, setToast] = useState(null);
+  const sidebarCollapsed = Boolean(state?.userPreferences?.sidebarCollapsed);
 
   const navigateTo = useCallback((routeId, params = null) => {
     const targetHash = formatRouteHash(routeId, params);
     const parsed = parseRouteFromHash(targetHash);
+    const mergedParams = parseRouteParamsFromHash(targetHash);
     setUnknownRouteNotice('');
     setView(parsed.routeId);
-    setRouteParams(params && typeof params === 'object' ? params : {});
+    setRouteParams(mergedParams);
+    setMobileMenuOpen(false);
     if (typeof window !== 'undefined' && window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
@@ -110,13 +196,29 @@ export default function App() {
       setRouteParams(parseRouteParamsFromHash(window.location.hash));
       setUnknownRouteNotice(parsed.isUnknown ? parsed.requestedSegment : '');
     };
+    const onGlobalKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setAiDrawerOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+      } else if (mod && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setAiDrawerOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+      }
+    };
     window.addEventListener('hashchange', syncFromHash);
     window.addEventListener('popstate', syncFromHash);
+    window.addEventListener('keydown', onGlobalKeyDown);
     return () => {
       window.removeEventListener('hashchange', syncFromHash);
       window.removeEventListener('popstate', syncFromHash);
+      window.removeEventListener('keydown', onGlobalKeyDown);
     };
-  }, []);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (skipNextSaveRef.current) {
@@ -316,6 +418,13 @@ export default function App() {
 
   const currentRouteMeta = getRouteMeta(view);
 
+  const toggleSidebarCollapsed = () => {
+    mutateState((draft) => {
+      if (!draft.userPreferences) draft.userPreferences = {};
+      draft.userPreferences.sidebarCollapsed = !draft.userPreferences.sidebarCollapsed;
+    });
+  };
+
   const renderView = () => {
     switch (view) {
       case 'today':
@@ -330,6 +439,7 @@ export default function App() {
             onExportJson={handleExportJson}
             sourceHealth={sourceHealthState}
             failedFetches={failedFetchesState}
+            initialPanel={routeParams.panel || ''}
           />
         );
       case 'jobs':
@@ -355,6 +465,8 @@ export default function App() {
             addToast={addToast}
             onExportJson={handleExportJson}
             downloadTextFile={downloadTextFile}
+            onNavigate={navigateTo}
+            initialTab={routeParams.tab || 'pipeline'}
           />
         );
       case 'dsa':
@@ -402,23 +514,6 @@ export default function App() {
             onNavigate={navigateTo}
           />
         );
-      case 'outreach':
-        return (
-          <OutreachView
-            state={state}
-            mutateState={mutateState}
-            addToast={addToast}
-            downloadTextFile={downloadTextFile}
-          />
-        );
-      case 'preparation':
-        return (
-          <PreparationView
-            state={state}
-            mutateState={mutateState}
-            addToast={addToast}
-          />
-        );
       case 'opportunities':
         return (
           <OpportunitiesView
@@ -438,6 +533,7 @@ export default function App() {
             onExportJson={handleExportJson}
             downloadTextFile={downloadTextFile}
             onReevaluateJobs={handleReevaluateJobs}
+            onNavigate={navigateTo}
           />
         );
       default:
@@ -445,120 +541,198 @@ export default function App() {
     }
   };
 
+  let runningNavIndex = -1;
+
   return (
-    <div className="shell">
+    <div className={`app-layout ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <a href="#main-content" className="mvp-skip-link">
         Skip to main content
       </a>
 
-      <header className="hdr mvp-header">
-        <div className="mvp-brand">
+      {mobileMenuOpen && (
+        <div
+          className="sidebar-mobile-backdrop"
+          role="presentation"
+          onClick={() => setMobileMenuOpen(false)}
+          data-testid="mobile-nav-backdrop"
+        />
+      )}
+
+      <aside
+        className={`app-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileMenuOpen ? 'mobile-open' : ''}`}
+        aria-label="Sidebar Navigation"
+        data-testid="app-sidebar"
+      >
+        <div className="sidebar-brand">
           <div className="mvp-avatar" aria-hidden="true">AS</div>
-          <div>
-            <div className="mvp-brand-title">Placement OS 2027</div>
-            <div className="mvp-brand-sub">
-              {state.settings?.college || 'KIIT University'} · {state.settings?.graduationYear || 2027} · Local Browser Store
+          {!sidebarCollapsed && (
+            <div style={{ minWidth: 0 }}>
+              <div className="mvp-brand-title">Placement OS 2027</div>
+              <div className="mvp-brand-sub">
+                {state.settings?.college || 'KIIT'} · Local Store
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={toggleSidebarCollapsed}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            data-testid="sidebar-collapse-toggle"
+          >
+            {sidebarCollapsed ? '»' : '«'}
+          </button>
+        </div>
+
+        <nav ref={sidebarNavRef} className="sidebar-nav" aria-label="Primary Navigation">
+          {SIDEBAR_SECTIONS.map((sec) => (
+            <div key={sec.id} className="sidebar-section">
+              {sec.label && !sidebarCollapsed && (
+                <div className="sidebar-section-label">{sec.label}</div>
+              )}
+              {sec.items.map((v) => {
+                runningNavIndex += 1;
+                const currentItemIndex = runningNavIndex;
+                const isActive = view === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
+                    aria-current={isActive ? 'page' : undefined}
+                    title={sidebarCollapsed ? `${v.label} — ${v.description}` : v.description}
+                    onClick={() => navigateTo(v.id)}
+                    onKeyDown={(e) => {
+                      const buttons = sidebarNavRef.current?.querySelectorAll('button.sidebar-nav-item') || [];
+                      handleVerticalNavKeyDown(e, buttons, currentItemIndex);
+                    }}
+                    data-testid={`nav-${v.id}`}
+                  >
+                    <span className="sidebar-nav-icon">
+                      <NavIcon routeId={v.id} />
+                    </span>
+                    {!sidebarCollapsed && <span className="sidebar-nav-label">{v.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          {!sidebarCollapsed && (
+            <div className="mvp-muted-note" style={{ fontSize: '11px' }}>
+              Local Browser Store · <code>Ctrl+K</code>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <div className="app-workspace">
+        <header className="app-topbar">
+          <div className="app-topbar-left">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs mobile-nav-toggle"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              data-testid="mobile-nav-toggle"
+            >
+              Menu
+            </button>
+            <div className="app-topbar-title-wrap">
+              <span className="app-topbar-title">{currentRouteMeta.label}</span>
+              <span className="app-topbar-sub">{currentRouteMeta.gate}</span>
             </div>
           </div>
-        </div>
 
-        <div className="hdr-actions mvp-header-actions">
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs"
-            onClick={handleExportJson}
-            data-testid="header-export-json"
-          >
-            Export JSON
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs"
-            onClick={() => navigateTo('settings')}
-          >
-            Settings
-          </button>
-        </div>
-      </header>
-
-      <nav ref={primaryNavRef} className="nav mvp-nav" aria-label="Primary Navigation">
-        {PRIMARY_ROUTES.map((v, idx) => (
-          <button
-            key={v.id}
-            type="button"
-            className={`ntab ${view === v.id ? 'active' : ''}`}
-            aria-current={view === v.id ? 'page' : undefined}
-            title={v.description}
-            onClick={() => navigateTo(v.id)}
-            onKeyDown={(e) => {
-              const buttons = primaryNavRef.current?.querySelectorAll('button') || [];
-              handleHorizontalNavKeyDown(e, buttons, idx);
-            }}
-            data-testid={`nav-${v.id}`}
-          >
-            {v.label}
-          </button>
-        ))}
-      </nav>
-
-      <nav ref={secondaryNavRef} className="mvp-subnav" aria-label="Secondary Navigation">
-        <span className="mvp-subnav-label">Workspace tools:</span>
-        {SECONDARY_ROUTES.map((v, idx) => (
-          <button
-            key={v.id}
-            type="button"
-            className={`mvp-subnav-btn ${view === v.id ? 'active' : ''}`}
-            aria-current={view === v.id ? 'page' : undefined}
-            title={v.description}
-            onClick={() => navigateTo(v.id)}
-            onKeyDown={(e) => {
-              const buttons = secondaryNavRef.current?.querySelectorAll('button') || [];
-              handleHorizontalNavKeyDown(e, buttons, idx);
-            }}
-            data-testid={`nav-${v.id}`}
-          >
-            {v.label}
-          </button>
-        ))}
-      </nav>
-
-      <main id="main-content" className="main" tabIndex={-1}>
-        {storageError && (
-          <div style={{ marginBottom: '14px' }}>
-            <StateBanner
-              tone="warn"
-              title="Storage error"
-              message={storageError}
-              actionLabel="Export Backup"
-              onAction={handleExportJson}
-              testId="storage-error-banner"
-            />
+          <div className="app-topbar-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setCommandPaletteOpen(true)}
+              data-testid="open-command-palette-btn"
+              title="Quick jump & search (Ctrl+K)"
+            >
+              Search <kbd className="cmd-kbd-inline">Ctrl+K</kbd>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setAiDrawerOpen(true)}
+              data-testid="open-ai-drawer-btn"
+              title="Contextual Local AI Coach (Ctrl+J)"
+            >
+              AI Coach <kbd className="cmd-kbd-inline">Ctrl+J</kbd>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={handleExportJson}
+              data-testid="header-export-json"
+            >
+              Export JSON
+            </button>
           </div>
-        )}
+        </header>
 
-        {unknownRouteNotice && (
-          <div style={{ marginBottom: '14px' }}>
-            <StateBanner
-              tone="info"
-              title="Route not found"
-              message={`Unknown route "${unknownRouteNotice}" resolved safely to Today.`}
-              onDismiss={() => setUnknownRouteNotice('')}
-              testId="unknown-route-banner"
-            />
-          </div>
-        )}
+        <main id="main-content" className="app-main" tabIndex={-1}>
+          {storageError && (
+            <div style={{ marginBottom: '14px' }}>
+              <StateBanner
+                tone="warn"
+                title="Storage error"
+                message={storageError}
+                actionLabel="Export Backup"
+                onAction={handleExportJson}
+                testId="storage-error-banner"
+              />
+            </div>
+          )}
 
-        <RouteErrorBoundary
-          key={`${view}-${routeResetKey}`}
-          routeId={view}
-          routeLabel={currentRouteMeta.label}
-          onResetRoute={() => setRouteResetKey((k) => k + 1)}
-          onGoHome={() => navigateTo('today')}
-          onReportError={handleRouteErrorReport}
-        >
-          {renderView()}
-        </RouteErrorBoundary>
-      </main>
+          {unknownRouteNotice && (
+            <div style={{ marginBottom: '14px' }}>
+              <StateBanner
+                tone="info"
+                title="Route not found"
+                message={`Unknown route "${unknownRouteNotice}" resolved safely to Today.`}
+                onDismiss={() => setUnknownRouteNotice('')}
+                testId="unknown-route-banner"
+              />
+            </div>
+          )}
+
+          <RouteErrorBoundary
+            key={`${view}-${routeResetKey}`}
+            routeId={view}
+            routeLabel={currentRouteMeta.label}
+            onResetRoute={() => setRouteResetKey((k) => k + 1)}
+            onGoHome={() => navigateTo('today')}
+            onReportError={handleRouteErrorReport}
+          >
+            {renderView()}
+          </RouteErrorBoundary>
+        </main>
+      </div>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        state={state}
+        onNavigate={navigateTo}
+        onExportJson={handleExportJson}
+        onOpenAi={() => setAiDrawerOpen(true)}
+      />
+
+      <AiCoachDrawer
+        open={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        view={view}
+        state={state}
+        onNavigate={navigateTo}
+      />
 
       <div aria-live="polite" aria-atomic="true">
         <ToastNotifier toast={toast} />

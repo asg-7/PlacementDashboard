@@ -21,11 +21,14 @@ test.describe('Unit 06 — Top 10 Jobs Today, Score Breakdown & Role-Prep Naviga
     await expect(page.getByTestId('why-ranked-panel-1')).toBeVisible();
     await expect(page.getByTestId('why-ranked-panel-1')).toContainText('Score Breakdown');
 
-    // Also visible on Today dashboard
+    // Today renders compact Top 3-5 preview with link to full Top 10 in Jobs
     await page.getByTestId('nav-today').click();
+    await expect(page.getByTestId('today-top-matches')).toBeVisible();
+    await expect(page.getByTestId('today-top-matches')).toContainText('RankOne Corp');
+    await page.getByRole('button', { name: /See all Top 10 in Jobs/i }).click();
     await expect(page.getByTestId('top10-jobs-panel')).toBeVisible();
 
-    // Expand prep tips on Today item #1 and click a prep link to Gate 2
+    // Expand prep tips on Top 10 item #1 in Jobs and click a prep link to Gate 2
     const prepToggle = page.getByTestId('top10-item-1').getByRole('button', { name: 'Prep Tips' });
     if (await prepToggle.isVisible()) {
       await prepToggle.click();

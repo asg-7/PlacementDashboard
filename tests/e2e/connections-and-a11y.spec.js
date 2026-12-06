@@ -34,6 +34,9 @@ test.describe('Unit 11 — Connections Health, Responsive Viewport Matrix & Acce
       await page.goto('/');
 
       for (const route of PRIMARY_ROUTES) {
+        if (vp.width <= 767) {
+          await page.getByTestId('mobile-nav-toggle').click();
+        }
         await page.getByTestId(`nav-${route}`).click();
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 2
@@ -41,10 +44,12 @@ test.describe('Unit 11 — Connections Health, Responsive Viewport Matrix & Acce
         expect(overflow, `Overflow at ${vp.width}x${vp.height} on #/${route}`).toBe(false);
       }
 
-      // Check nav button tap target size on mobile
+      // Check nav button tap target size inside mobile drawer
       if (vp.width <= 400) {
+        await page.getByTestId('mobile-nav-toggle').click();
         const box = await page.getByTestId('nav-connections').boundingBox();
         expect(box.height).toBeGreaterThanOrEqual(34);
+        await page.keyboard.press('Escape');
       }
     }
   });

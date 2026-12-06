@@ -40,8 +40,8 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     await expect(page.locator('.mvp-app-row').getByText('Synthetic Analytics Corp', { exact: true })).toBeVisible();
     await expect(page.locator('.mvp-app-row').getByText('Junior Data Analyst')).toBeVisible();
 
-    // 3. Add an outreach contact
-    await page.getByTestId('nav-outreach').click();
+    // 3. Add an outreach contact (accessible via #/outreach alias)
+    await page.goto('/#/outreach');
     await page.getByRole('button', { name: '+ Add Contact' }).click();
     await page.locator('input[name="name"]').fill('Sample Alumni');
     await page.locator('input[name="company"]').fill('Synthetic Analytics Corp');
@@ -55,7 +55,7 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     await expect(page.locator('.mvp-job-card', { hasText: 'Synthetic Analytics Corp' })).toBeVisible();
     await page.getByTestId('nav-applications').click();
     await expect(page.getByText('Junior Data Analyst')).toBeVisible();
-    await page.getByTestId('nav-outreach').click();
+    await page.goto('/#/outreach');
     await expect(page.getByText('Sample Alumni')).toBeVisible();
   });
 
@@ -94,7 +94,8 @@ test.describe('Placement OS 2027 Gate 1 Smoke Tests', () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/');
 
-    for (const tab of ['today', 'jobs', 'applications', 'outreach', 'preparation', 'opportunities', 'settings']) {
+    await page.getByTestId('mobile-nav-toggle').click();
+    for (const tab of ['today', 'jobs', 'applications', 'opportunities', 'dsa', 'learning', 'projects', 'connections', 'settings']) {
       await expect(page.getByTestId(`nav-${tab}`)).toBeVisible();
     }
 

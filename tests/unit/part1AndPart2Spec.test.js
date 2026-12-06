@@ -25,7 +25,9 @@ import {
 } from '../../src/domain/learningAndDsa.js';
 import { migrateStateToLatest } from '../../src/domain/migrations.js';
 import {
+  importLinkedInApplicationsInDraft,
   importPlatformSubmissionsInDraft,
+  parseLinkedInApplicationsCsv,
   parseUserExportSubmissions,
   syncCodeforcesAccount,
   syncNeetcodeGithubRepo,
@@ -368,5 +370,56 @@ describe('Part 1 & Part 2 Solutions Specification — Comprehensive Verification
     const restored = applyBackupRestore(preview, target);
     expect(restored.ok).toBe(true);
     expect(validateStateIntegrity(restored.nextState).valid).toBe(true);
+  });
+
+  it('Account Sync Hub: parses LinkedIn Data Export CSV, HackerRank GDPR/URL exports, LeetSync folder structure, and populates uncertain review queue', async () => {
+    const liCsv = [
+      'Application Date,Contact Email,Company Name,Job Title,Job Url,Resume Name',
+      '2026-12-01,hr@acme.example,Acme Corp,Junior Data Analyst,https://www.linkedin.com/jobs/view/555111,Resume_2027.pdf',
+      '2026-12-02,,Beta AI,Applied ML Engineer,https://www.linkedin.com/jobs/view/555222,Resume_2027.pdf'
+    ].join('\n');
+    const liParsed = parseLinkedInApplicationsCsv(liCsv);
+    expect(liParsed.ok).toBe(true);
+    expect(liParsed.rows).toHaveLength(2);
+    expect(liParsed.rows[0].status).toBe('Applied');
+
+    const draft = createInitialState();
+    const liFirst = importLinkedInApplicationsInDraft(draft, liParsed.rows);
+    expect(liFirst.added).toBe(2);
+    const liSecond = importLinkedInApplicationsInDraft(draft, liParsed.rows);
+    expect(liSecond.added).toBe(0);
+    expect(liSecond.skippedDuplicates).toBe(2);
+
+    // HackerRank GDPR JSON + bulk URL parsing
+    const hrRes = parseUserExportSubmissions(
+      JSON.stringify({
+        models: [
+          { id: 'hr-1', challenge_name: 'Custom Unknown Puzzle', challenge_slug: 'custom-unknown-puzzle', status: 'Accepted', language: 'Python' }
+        ]
+      }),
+      'hackerrank'
+    );
+    expect(hrRes.ok).toBe(true);
+    const impHr = importPlatformSubmissionsInDraft(draft, hrRes.rows, { provider: 'hackerrank' });
+    expect(impHr.newProblems).toBe(1);
+    expect(draft.userPreferences.syncReviewQueue.length).toBe(1);
+
+    // LeetSync / LeetHub folder-based solution path (e.g. 0001-two-sum/solution.py)
+    const lhRes = await syncNeetcodeGithubRepo('user/leethub', {
+      providerId: 'leethub_github_sync',
+      userConfirmedAcceptedOnly: true,
+      fetchImpl: async (url) => {
+        if (url.includes('/git/trees/')) {
+          return new Response(
+            JSON.stringify({ tree: [{ type: 'blob', path: '0001-two-sum/solution.py', sha: 'x1' }] }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+      }
+    });
+    expect(lhRes.ok).toBe(true);
+    expect(lhRes.submissions[0].submission.provider).toBe('leethub_github_sync');
+    expect(lhRes.submissions[0].problemMeta.title.toLowerCase()).toBe('two sum');
   });
 });

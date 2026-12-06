@@ -72,10 +72,12 @@ test.describe('Part 1 & Part 2 End-to-End Acceptance Flows (Desktop & Mobile)', 
   test('renders DSA/SQL Mind Map List View and Learning tabs cleanly at mobile width (375px)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/');
+    await page.getByTestId('mobile-nav-toggle').click();
     await page.getByTestId('nav-dsa').click();
     await page.getByTestId('mindmap-view-list').click();
     await expect(page.getByTestId('mindmap-accessible-list')).toBeVisible();
 
+    await page.getByTestId('mobile-nav-toggle').click();
     await page.getByTestId('nav-learning').click();
     await expect(page.getByTestId('creator-playlists-directory')).toBeVisible();
   });
@@ -103,5 +105,41 @@ test.describe('Part 1 & Part 2 End-to-End Acceptance Flows (Desktop & Mobile)', 
     await expect(quantCard.locator('[data-testid^="job-match-summary-"]')).toContainText('/100');
     await quantCard.locator('[data-testid^="job-ai-draft-"]').click();
     await expect(quantCard.locator('[data-testid^="job-ai-draft-panel-"]')).toContainText('Review Before Sending');
+  });
+
+  test('verifies V2 UI Overhaul: Ctrl+K, Ctrl+J AI drawer, collapsed Checkpoints, Applications Kanban/Outreach, Projects Showcase, and Account Sync Hub', async ({ page }) => {
+    await page.goto('/');
+
+    // Today Checkpoints collapsed by default -> expand
+    await expect(page.getByTestId('checkpoints-toggle-btn')).toHaveAttribute('aria-expanded', 'false');
+    await page.getByTestId('checkpoints-toggle-btn').click();
+    await expect(page.getByTestId('checkpoints-toggle-btn')).toHaveAttribute('aria-expanded', 'true');
+
+    // Global Command Palette (Ctrl+K) and AI Coach Drawer (Ctrl+J)
+    await page.keyboard.press('Control+k');
+    await expect(page.getByTestId('command-palette')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+j');
+    await expect(page.getByTestId('global-ai-drawer')).toBeVisible();
+    await page.getByRole('button', { name: /Build Today's Priority Plan/i }).click();
+    await expect(page.getByTestId('ai-drawer-output')).toContainText('Daily Priority Plan');
+    await page.keyboard.press('Escape');
+
+    // Applications: Kanban default, List toggle, and Outreach tab
+    await page.getByTestId('nav-applications').click();
+    await page.getByTestId('apps-tab-outreach').click();
+    await expect(page.getByText('Outreach & Referrals').first()).toBeVisible();
+
+    // Projects: Portfolio Preview tab
+    await page.getByTestId('nav-projects').click();
+    await page.getByTestId('projects-tab-preview').click();
+    await expect(page.getByTestId('portfolio-preview-panel')).toBeVisible();
+
+    // Settings: Account Sync Hub
+    await page.getByTestId('nav-settings').click();
+    await expect(page.getByTestId('settings-accounts-hub')).toBeVisible();
+    await expect(page.getByTestId('hub-leethub-repo-input')).toBeVisible();
+    await expect(page.getByTestId('hub-linkedin-csv-textarea')).toBeVisible();
   });
 });

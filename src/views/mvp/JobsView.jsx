@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { LoadingState, StateBanner } from '../../components/shared/StatePatterns';
+import SlideOverDrawer from '../../components/shared/SlideOverDrawer';
 import RolePrepPanel from '../../components/shared/RolePrepPanel';
 import Top10JobsPanel from '../../components/shared/Top10JobsPanel';
 import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
@@ -128,6 +129,10 @@ export default function JobsView({
   const [aiEvalByJobId, setAiEvalByJobId] = useState({});
   const [aiDraftsByJobId, setAiDraftsByJobId] = useState({});
   const [aiBusyJobId, setAiBusyJobId] = useState(null);
+  const [inspectedJobId, setInspectedJobId] = useState(null);
+  const [drawerTab, setDrawerTab] = useState('fit'); // 'fit' | 'ai' | 'prep'
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const [showFeedTools, setShowFeedTools] = useState(false);
 
   const searchProfile = useMemo(
     () => ({ ...DEFAULT_JOB_SEARCH_PROFILE, ...(state.userPreferences?.jobSearchProfile || {}) }),
@@ -637,96 +642,95 @@ export default function JobsView({
 
   const feedStale = isFeedRefreshStale(state.meta?.lastJobRefreshAt);
 
+  const inspectedJob = useMemo(
+    () => (state.jobs || []).find((j) => j.id === inspectedJobId) || null,
+    [state.jobs, inspectedJobId]
+  );
+
   const renderJobCard = (job) => {
     const jdText = readJobDescription(job);
     const stale = isJobVerificationStale(job.lastChecked);
     const expanded = Boolean(expandedJdIds[job.id]);
     const matchEval = jobMatchMap.get(job.id);
-    const aiEval = aiEvalByJobId[job.id];
     const aiDrafts = aiDraftsByJobId[job.id];
-    const recruiterCtcMsg =
-      'Thank you for sharing this opportunity. Could you please confirm the expected CTC range and whether the position is open to 2027 graduates?';
-    const unclearEligMsg = `Hi [Name], I am a final-year B.Tech Electronics and Computer Science student graduating in 2027. I noticed the ${job.title} opening at ${job.company}. The job description mentions ${job.matchedJdText || '[exact eligibility wording]'}. Could you please confirm whether 2027 graduates are eligible to apply and whether joining can be after graduation? Thank you.`;
+    const payText =
+      job.salaryStatus !== 'undisclosed' && job.salaryStatus !== 'unknown' && job.disclosedSalaryRange
+        ? `${job.disclosedSalaryRange} (${job.salaryStatus})`
+        : job.salaryStatus || 'undisclosed';
 
     return (
       <div key={job.id} className="card mvp-job-card" data-testid={`job-card-${job.id}`}>
         <div className="mvp-job-top">
-          <div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            {/* Line 1: Title, Company & High-Signal Badges */}
             <div className="mvp-job-title-row">
               <strong>{job.title}</strong>
               <span className="mvp-company-pill">{job.company}</span>
+              {matchEval && (
+                <span className="mvp-badge mvp-badge-ahead">
+                  {matchEval.matchScore}/100 · {matchEval.matchCategory}
+                </span>
+              )}
               <span className={`mvp-badge mvp-badge-${job.eligibilityResult}`}>
                 {job.eligibilityResult}
               </span>
               <span className={`mvp-badge mvp-badge-ver-${job.verificationLevel}`}>
                 {job.verificationLevel}
               </span>
-              {job.activeStatus && (
+              {job.activeStatus && job.activeStatus !== 'Active' && (
                 <span className={`mvp-badge mvp-badge-${job.activeStatus === 'Closed' || job.activeStatus === 'Expired' || job.activeStatus === 'Source error' ? 'not_eligible' : job.activeStatus === 'Closing soon' ? 'warn' : 'neutral'}`}>
                   {job.activeStatus}
                 </span>
               )}
-              {Array.isArray(job.sources) && job.sources.length > 1 && (
-                <span className="mvp-badge mvp-badge-ahead">
-                  {job.sources.length} sources linked
-                </span>
-              )}
               {stale && <span className="mvp-badge mvp-badge-warn">stale (&gt;7d)</span>}
             </div>
-            {/* Explicit Source Provenance & Apply Link (Unit E) */}
-            <div className="mvp-elig-box" style={{ marginTop: '6px', padding: '6px 10px' }} data-testid={`job-sources-${job.id}`}>
-              <div>
-                <strong>Found on:</strong>{' '}
-                {(Array.isArray(job.sources) && job.sources.length > 0
-                  ? job.sources
-                  : [{ id: 'fallback', provider: job.sourceType === 'ats_public' ? 'company_careers' : 'user_added', sourceUrl: job.officialApplicationUrl, sourceClass: job.sourceType === 'ats_public' ? 'employer_ats' : 'user_provided', sourceStatus: job.verificationLevel === 'unverified' ? 'unverified' : 'verified' }]
-                ).map((src, sIdx) => (
-                  <span key={src.id || sIdx} style={{ marginRight: '8px' }}>
-                    <span className="mvp-badge mvp-badge-neutral">{formatFoundOnLabel(src)}</span>{' '}
-                    <span className="mvp-muted-note" style={{ fontSize: '11px' }}>
-                      [{src.sourceClass === 'employer_ats' ? 'Employer ATS' : src.sourceClass === 'third_party' ? '3rd-party discovery' : 'User-provided'} · {src.sourceStatus || 'unverified'}]
-                    </span>
-                    {src.sourceUrl && (
-                      <>
-                        {' '}
-                        <a href={src.sourceUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11px' }}>
-                          Source URL ↗
-                        </a>
-                      </>
-                    )}
-                  </span>
-                ))}
-              </div>
-              {job.officialApplicationUrl && (
-                <div style={{ marginTop: '2px', fontSize: '12px' }}>
-                  <strong>Apply at:</strong>{' '}
-                  <a href={job.officialApplicationUrl} target="_blank" rel="noreferrer">
-                    {job.officialApplicationUrl}
-                  </a>
-                </div>
+
+            {/* Line 2: Key Decision Metadata */}
+            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '12.5px' }}>
+              <strong>{job.location || 'Location unknown'}</strong> ({job.workMode || 'unknown'}) ·{' '}
+              Pay: <strong>{payText}</strong> ·{' '}
+              Lane: <strong>{job.roleFitResult || 'Other'}</strong> ·{' '}
+              Checked: {(job.last_checked_date || job.lastChecked || 'Unknown').slice(0, 10)}
+              {job.matchedJdText && (
+                <>
+                  {' '}· Match: <mark className="mvp-jd-match">{job.matchedJdText}</mark>
+                </>
               )}
             </div>
-            <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
-              Source: <strong>{job.sourceType}</strong> ({job.sourceIdentifier}) · Lane:{' '}
-              <strong>{job.roleFitResult || 'Other'}</strong> · Type: <strong>{job.employmentType}</strong> ·{' '}
-              Location: {job.location || 'unknown'} ({job.workMode || 'unknown'}) ·{' '}
-              Salary: <strong>{job.salaryStatus}</strong>
-              {job.salaryStatus !== 'undisclosed' && job.salaryStatus !== 'unknown' && job.disclosedSalaryRange
-                ? ` (${job.disclosedSalaryRange})`
-                : ''} ·{' '}
-              Join after grad: <strong>{job.joiningAfterGraduation || 'unknown'}</strong>
-              {Array.isArray(job.skills) && job.skills.length > 0 && ` · Skills: ${job.skills.slice(0, 6).join(', ')}`}
+
+            {/* Line 3: Compact Provenance & Match Summary */}
+            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '12px' }} data-testid={`job-sources-${job.id}`}>
+              <strong>Found on:</strong>{' '}
+              {(Array.isArray(job.sources) && job.sources.length > 0
+                ? job.sources
+                : [{ id: 'fallback', provider: job.sourceType === 'ats_public' ? 'company_careers' : 'user_added', sourceUrl: job.officialApplicationUrl, sourceClass: job.sourceType === 'ats_public' ? 'employer_ats' : 'user_provided', sourceStatus: job.verificationLevel === 'unverified' ? 'unverified' : 'verified' }]
+              ).map((src, sIdx) => (
+                <span key={src.id || sIdx} style={{ marginRight: '8px' }}>
+                  <span className="mvp-badge mvp-badge-neutral">{formatFoundOnLabel(src)}</span>
+                  {src.sourceUrl && (
+                    <>
+                      {' '}
+                      <a href={src.sourceUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11.5px' }}>
+                        Source ↗
+                      </a>
+                    </>
+                  )}
+                </span>
+              ))}
             </div>
-            <div className="mvp-muted-note">
-              Posted: {(job.posted_date || job.postingDate || 'Unknown').slice(0, 10)} ·{' '}
-              Discovered: {(job.discovered_date || job.discoveredDate || job.firstSeen || 'Unknown').slice(0, 10)} ·{' '}
-              Checked: {(job.last_checked_date || job.lastChecked || 'Unknown').slice(0, 10)} ·{' '}
-              Confirmed active: {(job.last_confirmed_active_date || job.lastConfirmedActive || 'Unconfirmed').slice(0, 10)}
-            </div>
+
+            {matchEval && (
+              <div className="mvp-muted-note" style={{ marginTop: '4px', fontSize: '11.5px' }} data-testid={`job-match-summary-${job.id}`}>
+                Match Score: <strong>{matchEval.matchScore}/100</strong> ({matchEval.recommendation})
+                {matchEval.matchedSkills.length > 0 ? ` · Matched: ${matchEval.matchedSkills.slice(0, 5).join(', ')}` : ''}
+                {matchEval.missingSkills.length > 0 ? ` · Missing: ${matchEval.missingSkills.slice(0, 4).join(', ')}` : ''}
+              </div>
+            )}
+
             {job.duplicateReviewStatus === 'possible_duplicate' && (
-              <div className="mvp-banner mvp-banner-warn" style={{ marginTop: '6px', padding: '6px 10px' }}>
+              <div className="mvp-banner mvp-banner-warn" style={{ marginTop: '8px', padding: '6px 10px' }}>
                 <span style={{ fontSize: '12px' }}>
-                  Possible duplicate of {job.possibleDuplicateOf} (similarity {Math.round((job.possibleDuplicateSimilarity || 0) * 100)}%). Review before applying.
+                  Possible duplicate of {job.possibleDuplicateOf} ({Math.round((job.possibleDuplicateSimilarity || 0) * 100)}%). Review before applying.
                 </span>
                 <button
                   type="button"
@@ -743,7 +747,20 @@ export default function JobsView({
               </div>
             )}
           </div>
+
+          {/* Focused Primary Card Actions */}
           <div className="mvp-job-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => {
+                setInspectedJobId(job.id);
+                setDrawerTab('fit');
+              }}
+              data-testid={`job-inspect-${job.id}`}
+            >
+              Inspect &amp; AI
+            </button>
             {job.officialApplicationUrl && (
               <a
                 className="btn btn-ghost btn-xs"
@@ -757,221 +774,70 @@ export default function JobsView({
               </a>
             )}
             <button
-              className="btn btn-ghost btn-xs"
-              onClick={() => handleUpdateVerification(job.id, 'link_checked')}
-            >
-              Mark Link Checked
-            </button>
-            <button
-              className="btn btn-ghost btn-xs"
-              onClick={() => handleUpdateVerification(job.id, 'manually_confirmed')}
-            >
-              Confirm Apply Page
-            </button>
-            <button
+              type="button"
               className="btn btn-primary btn-xs"
               onClick={() => handlePromoteToApplication(job)}
             >
               Save to Applications
             </button>
-          </div>
-        </div>
-
-        {/* §6.3 Required Full Eligibility Explanation */}
-        <div className="mvp-elig-box">
-          <div>
-            <strong>Eligibility ({PRD_ELIGIBILITY_LABELS[job.eligibilityResult] || job.eligibilityResult}):</strong> {job.eligibilityExplanation}
-            {job.eligibilityRuleApplied ? ` [Rule: ${job.eligibilityRuleApplied}]` : ''}
-          </div>
-          <div>
-            <strong>Matched JD text:</strong>{' '}
-            {job.matchedJdText ? (
-              <mark className="mvp-jd-match">{job.matchedJdText}</mark>
-            ) : (
-              <span className="mvp-muted-note">No explicit batch/experience phrase matched.</span>
-            )}
-          </div>
-          {job.conflictingText && (
-            <div className="mvp-muted-note">
-              <strong>Conflicting text:</strong> {job.conflictingText}
-            </div>
-          )}
-          {Array.isArray(job.missingUserInfo) && job.missingUserInfo.length > 0 && (
-            <div className="mvp-muted-note">
-              <strong>Missing user info:</strong> {job.missingUserInfo.join(', ')}
-            </div>
-          )}
-          {Array.isArray(job.humanConfirmations) && job.humanConfirmations.length > 0 && (
-            <div className="mvp-muted-note">
-              <strong>Needs human confirmation:</strong> {job.humanConfirmations.join(' · ')}
-            </div>
-          )}
-        </div>
-
-        <RolePrepPanel
-          job={job}
-          curriculumLinks={state.curriculumLinks || []}
-          onNavigate={onNavigate}
-        />
-
-        <div className="mvp-job-meta-row" style={{ marginTop: '8px' }}>
-          <button
-            className="btn btn-ghost btn-xs"
-            onClick={() => copyText(recruiterCtcMsg, 'Recruiter CTC question')}
-          >
-            Copy CTC &amp; 2027 Question
-          </button>
-          {job.eligibilityResult === 'unclear' && (
             <button
+              type="button"
               className="btn btn-ghost btn-xs"
-              onClick={() => copyText(unclearEligMsg, 'Eligibility clarification message')}
+              disabled={aiBusyJobId === job.id}
+              onClick={async () => {
+                setAiBusyJobId(job.id);
+                const res = await generateDraftsWithLocalAi(
+                  { ...job, jobDescription: jdText },
+                  { cvProfile, projects: state.projects || [] }
+                );
+                setAiDraftsByJobId((prev) => ({ ...prev, [job.id]: res }));
+                setAiBusyJobId(null);
+              }}
+              data-testid={`job-ai-draft-${job.id}`}
             >
-              Copy Unclear Eligibility Message
+              {aiBusyJobId === job.id ? 'Drafting...' : 'Draft CV / Cover Letter'}
             </button>
-          )}
-              <button
-                className="btn btn-ghost btn-xs"
-                onClick={() => setBenchmarkJobId(benchmarkJobId === job.id ? null : job.id)}
-              >
-                {job.benchmarkNote ? 'Edit Benchmark Note' : '+ Benchmark Note'}
-              </button>
+            {jdText && (
               <button
                 type="button"
                 className="btn btn-ghost btn-xs"
-                disabled={aiBusyJobId === job.id}
-                onClick={async () => {
-                  setAiBusyJobId(job.id);
-                  const res = await evaluateJobWithLocalAi(
-                    { ...job, jobDescription: jdText },
-                    { profile: searchProfile, cvProfile, projects: state.projects || [] }
-                  );
-                  setAiEvalByJobId((prev) => ({ ...prev, [job.id]: res }));
-                  setAiBusyJobId(null);
-                }}
-                data-testid={`job-ai-eval-${job.id}`}
+                onClick={() =>
+                  setExpandedJdIds((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
+                }
               >
-                {aiBusyJobId === job.id
-                  ? 'Evaluating...'
-                  : `AI Match (${matchEval?.matchScore ?? 0}/100 · ${matchEval?.matchCategory || 'Review'})`}
+                {expanded ? 'Hide JD' : 'View JD'}
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                disabled={aiBusyJobId === job.id}
-                onClick={async () => {
-                  setAiBusyJobId(job.id);
-                  const res = await generateDraftsWithLocalAi(
-                    { ...job, jobDescription: jdText },
-                    { cvProfile, projects: state.projects || [] }
-                  );
-                  setAiDraftsByJobId((prev) => ({ ...prev, [job.id]: res }));
-                  setAiBusyJobId(null);
-                }}
-                data-testid={`job-ai-draft-${job.id}`}
-              >
-                Draft CV / Cover Letter
-              </button>
-              {jdText && (
-                <button
-                  className="btn btn-ghost btn-xs"
-                  onClick={() =>
-                    setExpandedJdIds((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
-                  }
-                >
-                  {expanded ? 'Hide JD' : 'View JD'}
-                </button>
-              )}
-            </div>
-
-            {matchEval && (
-              <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '11px' }} data-testid={`job-match-summary-${job.id}`}>
-                <strong>Match Score: {matchEval.matchScore}/100 ({matchEval.matchCategory} · {matchEval.recommendation})</strong>
-                {' — '}Role {matchEval.breakdown.roleRelevance}/25 · Skills {matchEval.breakdown.skillsMatch}/25 · Elig {matchEval.breakdown.fresherEligibility}/20 · Loc {matchEval.breakdown.locationFit}/10 · Sal {matchEval.breakdown.salaryFit}/10 · Proj {matchEval.breakdown.projectRelevance}/10
-                {matchEval.matchedSkills.length > 0 ? ` · Matched: ${matchEval.matchedSkills.join(', ')}` : ''}
-                {matchEval.missingSkills.length > 0 ? ` · Missing: ${matchEval.missingSkills.slice(0, 5).join(', ')}` : ''}
-              </div>
             )}
-
-            {aiEval && (
-              <div className="mvp-elig-box" style={{ marginTop: '8px' }} data-testid={`job-ai-eval-panel-${job.id}`}>
-                <div className="card-header-row">
-                  <strong>
-                    Evaluation ({aiEval.mode === 'ollama' ? 'Local Ollama qwen3.5:4b' : 'Deterministic JS Fallback'})
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setAiEvalByJobId((p) => { const n = { ...p }; delete n[job.id]; return n; })}
-                  >
-                    Close
-                  </button>
-                </div>
-                {aiEval.warning && <div className="mvp-muted-note" style={{ color: 'var(--amber)' }}>{aiEval.warning}</div>}
-                <ul className="mvp-task-list" style={{ marginTop: '4px' }}>
-                  {(aiEval.aiInsights?.whyMatches || aiEval.evaluation?.reasons || []).map((r, i) => (
-                    <li key={i} style={{ fontSize: '12px' }}>{r}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {aiDrafts && (
-              <div className="mvp-elig-box" style={{ marginTop: '8px' }} data-testid={`job-ai-draft-panel-${job.id}`}>
-                <div className="card-header-row">
-                  <strong>
-                    Application Drafts ({aiDrafts.mode === 'ollama' ? 'Local Ollama' : 'Deterministic Draft'}) — Review Before Sending
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setAiDraftsByJobId((p) => { const n = { ...p }; delete n[job.id]; return n; })}
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
-                  <strong>CV Focus Bullets:</strong>
-                  <ul className="mvp-task-list">
-                    {(aiDrafts.drafts?.cvFocusBullets || []).map((b, i) => (
-                      <li key={i} style={{ fontSize: '12px' }}>{b}</li>
-                    ))}
-                  </ul>
-                </div>
-                <pre className="mvp-jd-preview" style={{ marginTop: '6px' }}>
-                  {aiDrafts.drafts?.coverLetterDraft || ''}
-                </pre>
-                {aiDrafts.drafts?.outreachDraft && (
-                  <div className="mvp-muted-note" style={{ marginTop: '6px' }}>
-                    <strong>Outreach Draft:</strong> {aiDrafts.drafts.outreachDraft}
-                  </div>
-                )}
-              </div>
-            )}
-
-        {job.benchmarkNote && (
-          <div className="mvp-benchmark-box">
-            <strong>External Benchmark (NOT actual job salary):</strong>{' '}
-            {job.benchmarkNote.amountRange} · Source: {job.benchmarkNote.source}{' '}
-            ({job.benchmarkNote.dateChecked})
-            {job.benchmarkNote.notes ? ` — ${job.benchmarkNote.notes}` : ''}
           </div>
-        )}
+        </div>
 
-        {benchmarkJobId === job.id && (
-          <form onSubmit={(e) => handleSaveBenchmark(e, job.id)} className="mvp-inline-form">
-            <input name="amountRange" placeholder="Benchmark range (e.g. ₹9-11 LPA)" defaultValue={job.benchmarkNote?.amountRange || ''} required />
-            <input name="role" placeholder="Benchmark role" defaultValue={job.benchmarkNote?.role || job.title} />
-            <input name="company" placeholder="Company" defaultValue={job.benchmarkNote?.company || job.company} />
-            <input name="source" placeholder="Source (e.g. AmbitionBox / Glassdoor)" defaultValue={job.benchmarkNote?.source || ''} required />
-            <input name="sourceUrl" placeholder="Source URL" defaultValue={job.benchmarkNote?.sourceUrl || ''} />
-            <input name="dateChecked" type="date" defaultValue={job.benchmarkNote?.dateChecked || new Date().toISOString().slice(0, 10)} />
-            <input name="notes" placeholder="Notes" defaultValue={job.benchmarkNote?.notes || ''} />
-            <button type="submit" className="btn btn-primary btn-xs">Save Benchmark</button>
-          </form>
+        {aiDrafts && (
+          <div className="mvp-elig-box" style={{ marginTop: '10px' }} data-testid={`job-ai-draft-panel-${job.id}`}>
+            <div className="card-header-row">
+              <strong>
+                Application Drafts ({aiDrafts.mode === 'ollama' ? 'Local Ollama' : 'Deterministic Draft'}) — Review Before Sending
+              </strong>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => setAiDraftsByJobId((p) => { const n = { ...p }; delete n[job.id]; return n; })}
+              >
+                Close
+              </button>
+            </div>
+            <ul className="mvp-task-list" style={{ marginTop: '6px' }}>
+              {(aiDrafts.drafts?.cvFocusBullets || []).map((b, i) => (
+                <li key={i} style={{ fontSize: '12px' }}>{b}</li>
+              ))}
+            </ul>
+            <pre className="mvp-jd-preview" style={{ marginTop: '6px' }}>
+              {aiDrafts.drafts?.coverLetterDraft || ''}
+            </pre>
+          </div>
         )}
 
         {expanded && jdText && (
-          <pre className="mvp-jd-preview">{jdText}</pre>
+          <pre className="mvp-jd-preview" style={{ marginTop: '10px' }}>{jdText}</pre>
         )}
       </div>
     );
@@ -984,12 +850,12 @@ export default function JobsView({
           <div>
             <h2>Jobs Discovery &amp; Manual Capture</h2>
             <p className="mvp-muted-note">
-              Default view shows full-time roles only. Last feed refresh:{' '}
+              Default: full-time roles · Last refresh:{' '}
               <strong>{state.meta?.lastJobRefreshAt ? state.meta.lastJobRefreshAt.slice(0, 16).replace('T', ' ') : 'Never'}</strong>
-              {feedStale && ' (Warning: >24h old — trigger GitHub Actions or verify manually)'}
+              {feedStale && ' (>24h old)'}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -1001,12 +867,37 @@ export default function JobsView({
             </button>
             <button
               type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setShowAddForm(!showAddForm)}
+            >
+              {showAddForm ? 'Close Capture Form' : '+ Add Job'}
+            </button>
+            <button
+              type="button"
               className="btn btn-ghost btn-xs"
               onClick={() => setShowAlertImporter(!showAlertImporter)}
               data-testid="toggle-alert-importer-btn"
             >
               {showAlertImporter ? 'Close Alert Import' : 'Import Alert Emails'}
             </button>
+            {onReloadFeed && (
+              <button type="button" className="btn btn-ghost btn-xs" onClick={onReloadFeed} disabled={refreshingFeed}>
+                Reload Feed Artifact
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setShowFeedTools((p) => !p)}
+              aria-expanded={showFeedTools}
+            >
+              Feed &amp; Sync {showFeedTools ? '▴' : '▾'}
+            </button>
+          </div>
+        </div>
+
+        {showFeedTools && (
+          <div className="mvp-pill-row" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
             <a
               className="btn btn-ghost btn-xs"
               href={ACTIONS_FETCH_URL}
@@ -1017,29 +908,21 @@ export default function JobsView({
               Refresh (Actions)
             </a>
             {onRunLiveRefresh && (
-              <button className="btn btn-ghost btn-xs" onClick={onRunLiveRefresh} disabled={refreshingFeed}>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={onRunLiveRefresh} disabled={refreshingFeed}>
                 {refreshingFeed ? 'Refreshing...' : 'Refresh Now (Live ATS)'}
               </button>
             )}
-            {onReloadFeed && (
-              <button className="btn btn-ghost btn-xs" onClick={onReloadFeed} disabled={refreshingFeed}>
-                Reload Feed Artifact
-              </button>
-            )}
             {onReevaluateJobs && (
-              <button className="btn btn-ghost btn-xs" onClick={onReevaluateJobs}>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={onReevaluateJobs}>
                 Re-evaluate Eligibility
               </button>
             )}
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowAddForm(!showAddForm)}>
-              {showAddForm ? 'Close Capture Form' : '+ Add Job'}
-            </button>
           </div>
-        </div>
+        )}
 
-        {/* One-step Third-Party Board Capture Shortcuts (Unit E) */}
-        <div className="mvp-pill-row" style={{ marginTop: '8px' }} aria-label="Quick capture by job board">
-          <span className="mvp-muted-note" style={{ fontSize: '11px' }}>Quick capture:</span>
+        {/* Quick-Capture Presets */}
+        <div className="mvp-pill-row" style={{ marginTop: '10px' }} aria-label="Quick capture by job board">
+          <span className="mvp-muted-note" style={{ fontSize: '12px' }}>Quick capture:</span>
           {[
             { id: 'linkedin', label: '+ LinkedIn' },
             { id: 'naukri', label: '+ Naukri' },
@@ -1068,27 +951,38 @@ export default function JobsView({
           ))}
         </div>
 
-        <div className="mvp-pill-row" style={{ marginTop: '10px' }}>
+        <div className="ui-tabs" style={{ marginTop: '12px' }} role="tablist" aria-label="Jobs sections">
           <button
-            className={`btn btn-xs ${subTab === 'jobs' ? 'btn-primary' : 'btn-ghost'}`}
+            type="button"
+            className={`ui-tab ${subTab === 'jobs' ? 'active' : ''}`}
             onClick={() => setSubTab('jobs')}
           >
             Jobs ({(state.jobs || []).length})
           </button>
           <button
-            className={`btn btn-xs ${subTab === 'health' ? 'btn-primary' : 'btn-ghost'}`}
+            type="button"
+            className={`ui-tab ${subTab === 'top10' ? 'active' : ''}`}
+            onClick={() => setSubTab('top10')}
+          >
+            Top 10 Today
+          </button>
+          <button
+            type="button"
+            className={`ui-tab ${subTab === 'health' ? 'active' : ''}`}
             onClick={() => setSubTab('health')}
           >
             Source Health ({(sourceHealth.sources || []).length})
           </button>
           <button
-            className={`btn btn-xs ${subTab === 'linkedin' ? 'btn-primary' : 'btn-ghost'}`}
+            type="button"
+            className={`ui-tab ${subTab === 'linkedin' ? 'active' : ''}`}
             onClick={() => setSubTab('linkedin')}
           >
             LinkedIn Shortcuts
           </button>
           <button
-            className={`btn btn-xs ${subTab === 'companies' ? 'btn-primary' : 'btn-ghost'}`}
+            type="button"
+            className={`ui-tab ${subTab === 'companies' ? 'active' : ''}`}
             onClick={() => setSubTab('companies')}
           >
             Company Seed ({(state.companies || []).length})
@@ -1449,6 +1343,16 @@ export default function JobsView({
         </form>
       )}
 
+      {subTab === 'top10' && (
+        <Top10JobsPanel
+          state={state}
+          mutateState={mutateState}
+          addToast={addToast}
+          onNavigate={onNavigate}
+          onPromoteToApplication={handlePromoteToApplication}
+        />
+      )}
+
       {subTab === 'jobs' && (
         <>
           <Top10JobsPanel
@@ -1467,6 +1371,7 @@ export default function JobsView({
                 return (
                   <button
                     key={t.id}
+                    type="button"
                     className={`btn btn-xs ${employmentFilter === t.id ? 'btn-primary' : 'btn-ghost'}`}
                     onClick={() => setEmploymentFilter(t.id)}
                   >
@@ -1483,38 +1388,6 @@ export default function JobsView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              <select value={laneFilter} onChange={(e) => setLaneFilter(e.target.value)}>
-                <option value="all">All Role Lanes</option>
-                {ROLE_LANES.map((lane) => (
-                  <option key={lane} value={lane}>{lane}</option>
-                ))}
-                <option value="Other">Other</option>
-              </select>
-              <select value={eligibilityFilter} onChange={(e) => setEligibilityFilter(e.target.value)}>
-                <option value="all">All Eligibility</option>
-                <option value="eligible">{PRD_ELIGIBILITY_LABELS.eligible}</option>
-                <option value="likely_eligible">{PRD_ELIGIBILITY_LABELS.likely_eligible}</option>
-                <option value="internship_ppo_verified">{PRD_ELIGIBILITY_LABELS.internship_ppo_verified}</option>
-                <option value="internship_ppo_unclear">{PRD_ELIGIBILITY_LABELS.internship_ppo_unclear}</option>
-                <option value="unclear">{PRD_ELIGIBILITY_LABELS.unclear}</option>
-                <option value="not_eligible">{PRD_ELIGIBILITY_LABELS.not_eligible}</option>
-                <option value="senior">{PRD_ELIGIBILITY_LABELS.senior}</option>
-              </select>
-              <select value={verificationFilter} onChange={(e) => setVerificationFilter(e.target.value)}>
-                <option value="all">All Verification</option>
-                <option value="manually_confirmed">Manually Confirmed</option>
-                <option value="link_checked">Link Checked</option>
-                <option value="auto_verified">Auto Verified</option>
-                <option value="unverified">Unverified</option>
-              </select>
-              <select value={salaryFilter} onChange={(e) => setSalaryFilter(e.target.value)}>
-                <option value="all">All Salary Confidence</option>
-                {SALARY_CONFIDENCE_LABELS.map((lbl) => (
-                  <option key={lbl} value={lbl}>{lbl}</option>
-                ))}
-                <option value="disclosed">disclosed</option>
-                <option value="unknown">unknown</option>
-              </select>
               <select value={matchCategoryFilter} onChange={(e) => setMatchCategoryFilter(e.target.value)} aria-label="Filter by AI Match Category">
                 <option value="all">All Match Tiers</option>
                 {MATCH_CATEGORIES.map((cat) => (
@@ -1528,7 +1401,52 @@ export default function JobsView({
                 ))}
                 <option value="remote">Remote</option>
               </select>
+              <select value={laneFilter} onChange={(e) => setLaneFilter(e.target.value)}>
+                <option value="all">All Role Lanes</option>
+                {ROLE_LANES.map((lane) => (
+                  <option key={lane} value={lane}>{lane}</option>
+                ))}
+                <option value="Other">Other</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => setMoreFiltersOpen((p) => !p)}
+                aria-expanded={moreFiltersOpen}
+              >
+                More Filters {moreFiltersOpen ? '▴' : '▾'}
+              </button>
             </div>
+
+            {moreFiltersOpen && (
+              <div className="mvp-filters-row" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                <select value={eligibilityFilter} onChange={(e) => setEligibilityFilter(e.target.value)}>
+                  <option value="all">All Eligibility</option>
+                  <option value="eligible">{PRD_ELIGIBILITY_LABELS.eligible}</option>
+                  <option value="likely_eligible">{PRD_ELIGIBILITY_LABELS.likely_eligible}</option>
+                  <option value="internship_ppo_verified">{PRD_ELIGIBILITY_LABELS.internship_ppo_verified}</option>
+                  <option value="internship_ppo_unclear">{PRD_ELIGIBILITY_LABELS.internship_ppo_unclear}</option>
+                  <option value="unclear">{PRD_ELIGIBILITY_LABELS.unclear}</option>
+                  <option value="not_eligible">{PRD_ELIGIBILITY_LABELS.not_eligible}</option>
+                  <option value="senior">{PRD_ELIGIBILITY_LABELS.senior}</option>
+                </select>
+                <select value={verificationFilter} onChange={(e) => setVerificationFilter(e.target.value)}>
+                  <option value="all">All Verification</option>
+                  <option value="manually_confirmed">Manually Confirmed</option>
+                  <option value="link_checked">Link Checked</option>
+                  <option value="auto_verified">Auto Verified</option>
+                  <option value="unverified">Unverified</option>
+                </select>
+                <select value={salaryFilter} onChange={(e) => setSalaryFilter(e.target.value)}>
+                  <option value="all">All Salary Confidence</option>
+                  {SALARY_CONFIDENCE_LABELS.map((lbl) => (
+                    <option key={lbl} value={lbl}>{lbl}</option>
+                  ))}
+                  <option value="disclosed">disclosed</option>
+                  <option value="unknown">unknown</option>
+                </select>
+              </div>
+            )}
           </div>
 
           {primaryJobs.length === 0 && ineligibleJobs.length === 0 ? (
@@ -1767,6 +1685,201 @@ export default function JobsView({
           </div>
         </div>
       )}
+
+      <SlideOverDrawer
+        open={Boolean(inspectedJob)}
+        onClose={() => setInspectedJobId(null)}
+        title={inspectedJob ? `${inspectedJob.title} — ${inspectedJob.company}` : 'Job Intelligence'}
+        subtitle={inspectedJob ? `${inspectedJob.location || 'Location unknown'} · ${inspectedJob.employmentType || 'full_time'}` : ''}
+        width="560px"
+        testId="job-detail-drawer"
+      >
+        {inspectedJob && (() => {
+          const jdText = readJobDescription(inspectedJob);
+          const matchEval = jobMatchMap.get(inspectedJob.id);
+          const aiEval = aiEvalByJobId[inspectedJob.id];
+          const aiDrafts = aiDraftsByJobId[inspectedJob.id];
+          const recruiterCtcMsg =
+            'Thank you for sharing this opportunity. Could you please confirm the expected CTC range and whether the position is open to 2027 graduates?';
+          const unclearEligMsg = `Hi [Name], I am a final-year B.Tech Electronics and Computer Science student graduating in 2027. I noticed the ${inspectedJob.title} opening at ${inspectedJob.company}. The job description mentions ${inspectedJob.matchedJdText || '[exact eligibility wording]'}. Could you please confirm whether 2027 graduates are eligible to apply and whether joining can be after graduation? Thank you.`;
+
+          return (
+            <div className="mvp-stack">
+              <div className="ui-tabs" role="tablist">
+                <button type="button" className={`ui-tab ${drawerTab === 'fit' ? 'active' : ''}`} onClick={() => setDrawerTab('fit')}>
+                  Fit &amp; Provenance
+                </button>
+                <button type="button" className={`ui-tab ${drawerTab === 'ai' ? 'active' : ''}`} onClick={() => setDrawerTab('ai')}>
+                  Local AI &amp; Drafts
+                </button>
+                <button type="button" className={`ui-tab ${drawerTab === 'prep' ? 'active' : ''}`} onClick={() => setDrawerTab('prep')}>
+                  Prep, Salary &amp; JD
+                </button>
+              </div>
+
+              {drawerTab === 'fit' && (
+                <div className="mvp-stack">
+                  <div className="mvp-elig-box">
+                    <div>
+                      <strong>Eligibility ({PRD_ELIGIBILITY_LABELS[inspectedJob.eligibilityResult] || inspectedJob.eligibilityResult}):</strong>{' '}
+                      {inspectedJob.eligibilityExplanation}
+                    </div>
+                    {inspectedJob.matchedJdText && (
+                      <div style={{ marginTop: '4px' }}>
+                        <strong>Matched JD:</strong> <mark className="mvp-jd-match">{inspectedJob.matchedJdText}</mark>
+                      </div>
+                    )}
+                    {inspectedJob.conflictingText && (
+                      <div className="mvp-muted-note"><strong>Conflict:</strong> {inspectedJob.conflictingText}</div>
+                    )}
+                    {Array.isArray(inspectedJob.humanConfirmations) && inspectedJob.humanConfirmations.length > 0 && (
+                      <div className="mvp-muted-note"><strong>Needs confirmation:</strong> {inspectedJob.humanConfirmations.join(' · ')}</div>
+                    )}
+                  </div>
+
+                  {matchEval && (
+                    <div className="card" style={{ padding: '12px' }}>
+                      <strong>Match Score: {matchEval.matchScore}/100 ({matchEval.matchCategory})</strong>
+                      <div className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                        Role {matchEval.breakdown.roleRelevance}/25 · Skills {matchEval.breakdown.skillsMatch}/25 ·
+                        Elig {matchEval.breakdown.fresherEligibility}/20 · Loc {matchEval.breakdown.locationFit}/10 ·
+                        Sal {matchEval.breakdown.salaryFit}/10 · Proj {matchEval.breakdown.projectRelevance}/10
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="mvp-elig-box">
+                    <strong>Sources &amp; Official Apply URL</strong>
+                    {inspectedJob.officialApplicationUrl && (
+                      <div style={{ marginTop: '4px', fontSize: '12px', wordBreak: 'break-all' }}>
+                        <strong>Apply at:</strong>{' '}
+                        <a href={inspectedJob.officialApplicationUrl} target="_blank" rel="noreferrer">
+                          {inspectedJob.officialApplicationUrl}
+                        </a>
+                      </div>
+                    )}
+                    <div className="mvp-pill-row" style={{ marginTop: '8px' }}>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleUpdateVerification(inspectedJob.id, 'link_checked')}>
+                        Mark Link Checked
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleUpdateVerification(inspectedJob.id, 'manually_confirmed')}>
+                        Confirm Apply Page
+                      </button>
+                      <button type="button" className="btn btn-primary btn-xs" onClick={() => handlePromoteToApplication(inspectedJob)}>
+                        Save to Applications
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {drawerTab === 'ai' && (
+                <div className="mvp-stack">
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      disabled={aiBusyJobId === inspectedJob.id}
+                      onClick={async () => {
+                        setAiBusyJobId(inspectedJob.id);
+                        const res = await evaluateJobWithLocalAi(
+                          { ...inspectedJob, jobDescription: jdText },
+                          { profile: searchProfile, cvProfile, projects: state.projects || [] }
+                        );
+                        setAiEvalByJobId((prev) => ({ ...prev, [inspectedJob.id]: res }));
+                        setAiBusyJobId(null);
+                      }}
+                      data-testid={`job-ai-eval-${inspectedJob.id}`}
+                    >
+                      {aiBusyJobId === inspectedJob.id ? 'Evaluating...' : 'Run Local AI Evaluation'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      disabled={aiBusyJobId === inspectedJob.id}
+                      onClick={async () => {
+                        setAiBusyJobId(inspectedJob.id);
+                        const res = await generateDraftsWithLocalAi(
+                          { ...inspectedJob, jobDescription: jdText },
+                          { cvProfile, projects: state.projects || [] }
+                        );
+                        setAiDraftsByJobId((prev) => ({ ...prev, [inspectedJob.id]: res }));
+                        setAiBusyJobId(null);
+                      }}
+                    >
+                      Generate CV / Cover Letter
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => copyText(recruiterCtcMsg, 'Recruiter CTC question')}>
+                      Copy CTC Question
+                    </button>
+                    {inspectedJob.eligibilityResult === 'unclear' && (
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => copyText(unclearEligMsg, 'Eligibility message')}>
+                        Copy Eligibility Question
+                      </button>
+                    )}
+                  </div>
+
+                  {aiEval && (
+                    <div className="mvp-elig-box" data-testid={`job-ai-eval-panel-${inspectedJob.id}`}>
+                      <strong>{aiEval.mode === 'ollama' ? 'Local Ollama (qwen3.5:4b)' : 'Deterministic JS Fallback'}</strong>
+                      {aiEval.warning && <div className="mvp-muted-note" style={{ color: 'var(--amber)' }}>{aiEval.warning}</div>}
+                      <ul className="mvp-task-list" style={{ marginTop: '6px' }}>
+                        {(aiEval.aiInsights?.whyMatches || aiEval.evaluation?.reasons || []).map((r, i) => (
+                          <li key={i} style={{ fontSize: '12px' }}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {aiDrafts && (
+                    <div className="mvp-elig-box">
+                      <strong>Drafts ({aiDrafts.mode === 'ollama' ? 'Local Ollama' : 'Deterministic Fallback'})</strong>
+                      <pre className="mvp-jd-preview" style={{ marginTop: '6px' }}>{aiDrafts.drafts?.coverLetterDraft || ''}</pre>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {drawerTab === 'prep' && (
+                <div className="mvp-stack">
+                  <RolePrepPanel job={inspectedJob} curriculumLinks={state.curriculumLinks || []} onNavigate={onNavigate} />
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setBenchmarkJobId(benchmarkJobId === inspectedJob.id ? null : inspectedJob.id)}
+                    >
+                      {inspectedJob.benchmarkNote ? 'Edit Benchmark Note' : '+ Add External Benchmark Note'}
+                    </button>
+                    {inspectedJob.benchmarkNote && (
+                      <div className="mvp-benchmark-box" style={{ marginTop: '6px' }}>
+                        <strong>External Benchmark (NOT actual salary):</strong> {inspectedJob.benchmarkNote.amountRange} · {inspectedJob.benchmarkNote.source}
+                      </div>
+                    )}
+                    {benchmarkJobId === inspectedJob.id && (
+                      <form onSubmit={(e) => handleSaveBenchmark(e, inspectedJob.id)} className="mvp-inline-form" style={{ marginTop: '8px' }}>
+                        <input name="amountRange" placeholder="Range (e.g. ₹9-11 LPA)" defaultValue={inspectedJob.benchmarkNote?.amountRange || ''} required />
+                        <input name="role" placeholder="Role" defaultValue={inspectedJob.benchmarkNote?.role || inspectedJob.title} />
+                        <input name="company" placeholder="Company" defaultValue={inspectedJob.benchmarkNote?.company || inspectedJob.company} />
+                        <input name="source" placeholder="Source" defaultValue={inspectedJob.benchmarkNote?.source || ''} required />
+                        <input name="sourceUrl" placeholder="Source URL" defaultValue={inspectedJob.benchmarkNote?.sourceUrl || ''} />
+                        <input name="dateChecked" type="date" defaultValue={inspectedJob.benchmarkNote?.dateChecked || new Date().toISOString().slice(0, 10)} />
+                        <input name="notes" placeholder="Notes" defaultValue={inspectedJob.benchmarkNote?.notes || ''} />
+                        <button type="submit" className="btn btn-primary btn-xs">Save</button>
+                      </form>
+                    )}
+                  </div>
+                  {jdText ? (
+                    <pre className="mvp-jd-preview">{jdText}</pre>
+                  ) : (
+                    <div className="mvp-muted-note">No raw JD text captured yet.</div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </SlideOverDrawer>
 
       <ApplyConfirmationDialog
         target={pendingApplyTarget}
