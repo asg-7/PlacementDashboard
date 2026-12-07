@@ -12,7 +12,31 @@ const PUBLIC_FEED_PATH = path.join(PUBLIC_DATA_DIR, 'jobs_feed.json');
 const PUBLIC_HEALTH_PATH = path.join(PUBLIC_DATA_DIR, 'source_health.json');
 const PUBLIC_FAILED_PATH = path.join(PUBLIC_DATA_DIR, 'failed_fetches.json');
 
+export const DEFAULT_MAX_POSTING_AGE_DAYS = 60;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function getPostingAgeDays(job, nowIso = new Date().toISOString()) {
+  const raw = job?.postingDate || job?.posted_date || job?.sourcePostedAt || '';
+  if (!raw) return null;
+  const posted = new Date(raw);
+  const now = new Date(nowIso);
+  if (Number.isNaN(posted.getTime()) || Number.isNaN(now.getTime())) return null;
+  return Math.max(0, Math.floor((now.getTime() - posted.getTime()) / 86400000));
+}
+
+export function isPostingStale(job, nowIso = new Date().toISOString(), maxAgeDays = DEFAULT_MAX_POSTING_AGE_DAYS) {
+  const ageDays = getPostingAgeDays(job, nowIso);
+  return ageDays !== null && ageDays > maxAgeDays;
+}
+
+export function isSeniorOrIneligible(job) {
+  return ['senior', 'likely_ineligible', 'not_eligible'].includes(job?.eligibilityResult);
+}
+
+export function isConfirmedFresherEligible(job) {
+  return ['eligible', 'likely_eligible', 'internship_ppo_verified'].includes(job?.eligibilityResult);
+}
 
 export async function verifyRequiredDependencies(importImpl = (specifier) => import(specifier)) {
   try {
@@ -50,7 +74,8 @@ export async function runFetchJobs({
   companies: companiesOverride = null,
   writeFiles = true,
   delayMs = 600,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  maxPostingAgeDays = Number(process.env.MAX_POSTING_AGE_DAYS) || DEFAULT_MAX_POSTING_AGE_DAYS
 } = {}) {
   await verifyRequiredDependencies();
 
@@ -96,6 +121,9 @@ export async function runFetchJobs({
   const nextHealth = [];
   const newFailures = [];
   let anyAtsSuccess = false;
+  let rawRetrievedTotal = 0;
+  let staleExcludedCount = 0;
+  let locationOrRoleExcludedCount = 0;
 
   for (const co of companies) {
     const provider = String(co.ats_provider || co.ats_type || '').toLowerCase();
@@ -105,11 +133,16 @@ export async function runFetchJobs({
     }
 
     if (delayMs > 0) await sleep(delayMs);
+    const requestedAt = new Date().toISOString();
     const res = await fetchCompanySourceWithAdapter(co, { nowIso, fetchImpl });
     const companyName = co.company_name || co.name;
 
     if (!res.ok) {
-      const retained = prevJobsByCompany.get(companyName) || [];
+      // Preserve last-known-good postings intact on transient failures so a board's jobs are never wiped.
+      const retained = (prevJobsByCompany.get(companyName) || []).map((j) => ({
+        ...j,
+        _retainedFromFailure: true
+      }));
       nextJobs.push(...retained);
       const isRunnerBlock = Boolean(process.env.GITHUB_ACTIONS) && (res.httpStatus === 403 || res.httpStatus === 429);
       nextHealth.push({
@@ -118,7 +151,11 @@ export async function runFetchJobs({
           { sourceName: companyName, atsType: provider, ok: false, error: res.error, runnerBlocked: isRunnerBlock },
           nowIso
         ),
-        sourceCategory: 'employer_ats'
+        requestedAt,
+        sourceCategory: 'employer_ats',
+        filterReasons: {
+          retainedOnFailure: retained.length
+        }
       });
       newFailures.push({
         timestamp: nowIso,
@@ -132,8 +169,15 @@ export async function runFetchJobs({
     }
 
     anyAtsSuccess = true;
-    const filtered = res.jobs.filter(isRelevantLocationOrRole);
-    nextJobs.push(...filtered);
+    rawRetrievedTotal += Number(res.rawCount) || res.jobs.length;
+    const relevant = res.jobs.filter(isRelevantLocationOrRole);
+    const nonRelevantDropped = res.jobs.length - relevant.length;
+    locationOrRoleExcludedCount += nonRelevantDropped;
+    const freshRelevant = relevant.filter((j) => !isPostingStale(j, nowIso, maxPostingAgeDays));
+    const staleDroppedHere = relevant.length - freshRelevant.length;
+    staleExcludedCount += staleDroppedHere;
+    const seniorHere = freshRelevant.filter(isSeniorOrIneligible).length;
+    nextJobs.push(...freshRelevant);
     nextHealth.push({
       ...updateSourceHealthRecord(
         prevHealthMap.get(companyName),
@@ -142,11 +186,18 @@ export async function runFetchJobs({
           atsType: provider,
           ok: true,
           jobsReturned: res.rawCount,
-          jobsAfterFilters: filtered.length
+          jobsAfterFilters: freshRelevant.length
         },
         nowIso
       ),
-      sourceCategory: 'employer_ats'
+      requestedAt,
+      sourceCategory: 'employer_ats',
+      filterReasons: {
+        nonRelevantLocationOrRole: nonRelevantDropped,
+        staleOver60d: staleDroppedHere,
+        seniorOrIneligible: seniorHere,
+        freshEntryLevel: freshRelevant.length - seniorHere
+      }
     });
   }
 
@@ -216,13 +267,34 @@ export async function runFetchJobs({
     }
   }
 
-  const { jobs: deduped, duplicatesLinked, possibleDuplicates } = deduplicateJobsCanonical(nextJobs);
+  const { jobs: dedupedRaw, duplicatesLinked, possibleDuplicates } = deduplicateJobsCanonical(nextJobs);
+  const deduped = dedupedRaw
+    .filter((j) => j._retainedFromFailure || !isPostingStale(j, nowIso, maxPostingAgeDays))
+    .map((j) => {
+      if (!j._retainedFromFailure) return j;
+      const clean = { ...j };
+      delete clean._retainedFromFailure;
+      return clean;
+    });
+  const seniorExcludedCount = deduped.filter(isSeniorOrIneligible).length;
+  const fresherEligibleCount = deduped.filter(isConfirmedFresherEligible).length;
+  const needsReviewCount = deduped.length - seniorExcludedCount - fresherEligibleCount;
   const feedOut = {
     lastAttempt: nowIso,
     lastSuccessfulRefresh: anyAtsSuccess ? nowIso : prevFeed.lastSuccessfulRefresh,
     jobsCount: deduped.length,
     duplicatesLinked,
     possibleDuplicates,
+    feedSummary: {
+      maxPostingAgeDays,
+      rawRetrievedTotal,
+      totalPublished: deduped.length,
+      fresherEligibleCount,
+      needsReviewCount,
+      staleExcludedCount,
+      seniorExcludedCount,
+      locationOrRoleExcludedCount
+    },
     jobs: deduped
   };
   const healthOut = { updatedAt: nowIso, sources: nextHealth };
@@ -240,7 +312,9 @@ export async function runFetchJobs({
     fs.writeFileSync(FAILED_PATH, JSON.stringify(failedOut, null, 2));
   }
 
-  console.log(`Fetched ${deduped.length} deduplicated jobs across ${nextHealth.length} feeds (${newFailures.length} failures, ${duplicatesLinked} duplicates linked).`);
+  console.log(
+    `Fetched ${deduped.length} deduplicated fresh jobs (${fresherEligibleCount} fresher-eligible, ${needsReviewCount} unclear/needs review, ${seniorExcludedCount} senior/ineligible kept for audit, ${staleExcludedCount} stale >${maxPostingAgeDays}d dropped) across ${nextHealth.length} feeds (${newFailures.length} failures, ${duplicatesLinked} duplicates linked).`
+  );
   return { feedOut, healthOut, failedOut };
 }
 

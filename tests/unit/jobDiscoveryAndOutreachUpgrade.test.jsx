@@ -562,3 +562,240 @@ describe('JobsView Filters & Outreach CSV / Job Linking UI (§6 & §9)', () => {
     expect(state.outreach.some((c) => c.name === 'Arjun Mehta' && c.company === 'Razorpay')).toBe(true);
   });
 });
+
+describe('Feed Freshness Cutoff & Scan Report Transparency', () => {
+  it('drops stale postings (>maxPostingAgeDays) in runFetchJobs and records feedSummary counts', async () => {
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          jobs: [
+            {
+              id: 'fresh-1',
+              title: 'Associate Data Analyst',
+              location: { name: 'Bengaluru' },
+              absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/101',
+              first_published: '2026-12-01T10:00:00Z',
+              updated_at: '2026-12-06T10:00:00Z',
+              content: '<p>2027 batch freshers 0-1 years Python SQL</p>'
+            },
+            {
+              id: 'edited-old-1',
+              title: 'Operations Coordinator',
+              location: { name: 'Bengaluru' },
+              absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/104',
+              first_published: '2024-03-01T10:00:00Z',
+              updated_at: '2026-12-05T10:00:00Z',
+              content: '<p>Python SQL analytics</p>'
+            },
+            {
+              id: 'fallback-updated-1',
+              title: 'Backend Developer',
+              location: { name: 'Bengaluru' },
+              absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/105',
+              updated_at: '2026-12-03T10:00:00Z',
+              content: '<p>Node.js SQL</p>'
+            },
+            {
+              id: 'senior-1',
+              title: 'Senior Engineering Manager',
+              location: { name: 'Bengaluru' },
+              absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/102',
+              updated_at: '2026-12-02T10:00:00Z',
+              content: '<p>8+ years experience</p>'
+            },
+            {
+              id: 'stale-1',
+              title: 'Backend Engineer',
+              location: { name: 'Bengaluru' },
+              absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/103',
+              updated_at: '2024-01-15T10:00:00Z',
+              content: '<p>Python SQL</p>'
+            }
+          ]
+        })
+    }));
+
+    const out = await runFetchJobs({
+      includeReddit: false,
+      companies: [
+        {
+          company_name: 'Razorpay',
+          ats_provider: 'greenhouse',
+          board_identifier: 'razorpay',
+          source_status: 'verified_active'
+        }
+      ],
+      fetchImpl: mockFetch,
+      writeFiles: false,
+      delayMs: 0,
+      nowIso: '2026-12-07T01:30:00.000Z',
+      maxPostingAgeDays: 60
+    });
+
+    expect(out.feedOut.jobs.some((j) => j.externalJobId === 'fresh-1')).toBe(true);
+    // first_published (2024) must override recent updated_at (2026) and be dropped as stale
+    expect(out.feedOut.jobs.some((j) => j.externalJobId === 'edited-old-1')).toBe(false);
+    expect(out.feedOut.jobs.some((j) => j.externalJobId === 'stale-1')).toBe(false);
+
+    const freshItem = out.feedOut.jobs.find((j) => j.externalJobId === 'fresh-1');
+    expect(freshItem.postingDate).toBe('2026-12-01');
+    expect(freshItem.postingDateReliability).toBe('publish_date');
+    expect(freshItem.roleFamily).toBe('Data/AI');
+    expect(freshItem.experienceBand).toBe('0_1');
+    expect(freshItem.seniority).toBe('entry_level');
+
+    const fallbackItem = out.feedOut.jobs.find((j) => j.externalJobId === 'fallback-updated-1');
+    expect(fallbackItem.postingDate).toBe('2026-12-03');
+    expect(fallbackItem.postingDateReliability).toBe('updated_at_fallback');
+
+    const seniorItem = out.feedOut.jobs.find((j) => j.externalJobId === 'senior-1');
+    expect(seniorItem.seniority).toBe('senior');
+    expect(out.feedOut.feedSummary).toMatchObject({
+      maxPostingAgeDays: 60,
+      totalPublished: 3,
+      fresherEligibleCount: 1,
+      needsReviewCount: 1,
+      staleExcludedCount: 2,
+      seniorExcludedCount: 1
+    });
+  });
+
+  it('excludes stale (>60d) non-saved listings from primaryJobs while keeping undated and saved/applied roles visible', async () => {
+    const state = createInitialState();
+    const now = new Date();
+    const recentIso = new Date(now.getTime() - 3 * 86400000).toISOString().slice(0, 10);
+    const staleIso = '2024-02-10';
+
+    state.jobs = [
+      createJob({
+        id: 'j-fresh-primary',
+        company: 'CloudSEK',
+        title: 'Associate Backend Engineer',
+        location: 'Bengaluru',
+        employmentType: 'full_time',
+        postingDate: recentIso,
+        eligibilityResult: 'eligible'
+      }),
+      createJob({
+        id: 'j-undated-primary',
+        company: 'Zeta',
+        title: 'Data Platform Analyst',
+        location: 'Bengaluru',
+        employmentType: 'full_time',
+        postingDate: '',
+        eligibilityResult: 'unclear'
+      }),
+      createJob({
+        id: 'j-applied-stale',
+        company: 'Razorpay',
+        title: 'Applied Legacy Analyst',
+        location: 'Bengaluru',
+        employmentType: 'full_time',
+        postingDate: staleIso,
+        applicationStatus: 'Applied',
+        saved: true,
+        eligibilityResult: 'unclear'
+      }),
+      createJob({
+        id: 'j-stale-old',
+        company: 'Meesho',
+        title: 'Legacy Data Analyst',
+        location: 'Bengaluru',
+        employmentType: 'full_time',
+        postingDate: staleIso,
+        eligibilityResult: 'unclear'
+      })
+    ];
+    state.companies = [];
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      if (String(url).includes('127.0.0.1:3001')) {
+        throw new Error('bridge offline');
+      }
+      if (String(url).includes('hn.algolia.com')) {
+        return { ok: true, status: 200, json: async () => ({ hits: [] }) };
+      }
+      if (String(url).includes('reddit.com')) {
+        return { ok: false, status: 403, json: async () => ({}) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    try {
+      render(
+        <JobsView
+          state={state}
+          mutateState={(fn) => fn(state)}
+          addToast={vi.fn()}
+          onNavigate={vi.fn()}
+        />
+      );
+
+      // Fresh, undated (with label), and applied-stale roles stay in primary list; unapplied stale >60d listing isolated in stale drawer
+      expect(screen.getAllByText('Associate Backend Engineer').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Data Platform Analyst').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Posting date missing').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Applied Legacy Analyst').length).toBeGreaterThan(0);
+      expect(screen.queryByText('Legacy Data Analyst')).not.toBeInTheDocument();
+
+      const staleDrawer = screen.getByTestId('stale-jobs-drawer');
+      expect(staleDrawer).toBeInTheDocument();
+      fireEvent.click(within(staleDrawer).getByRole('button', { name: /Show Stale Postings Excluded/i }));
+      expect(screen.getByText('Legacy Data Analyst')).toBeInTheDocument();
+
+      // Trigger Scan for Jobs -> expandable source breakdown renders honest counts + Live API vs Manual Only vs Saved Search
+      fireEvent.click(screen.getByRole('button', { name: /Scan for Jobs/i }));
+      const reportDrawer = await screen.findByTestId('scan-report-drawer');
+      expect(reportDrawer).toHaveTextContent(/Confirmed fresher-eligible:/i);
+      expect(reportDrawer).toHaveTextContent(/Unclear \/ needs review:/i);
+      const breakdown = within(reportDrawer).getByTestId('scan-breakdown-panel');
+      expect(within(breakdown).getByText('Requested')).toBeInTheDocument();
+      expect(within(breakdown).getByText('Dupes')).toBeInTheDocument();
+      expect(within(breakdown).getByText('Filter Reasons / Notes')).toBeInTheDocument();
+      expect(within(breakdown).getByText('Wellfound')).toBeInTheDocument();
+      expect(within(breakdown).getAllByText('Manual Only').length).toBeGreaterThan(0);
+      expect(within(breakdown).getByText('Saved Search')).toBeInTheDocument();
+
+      // Collapse and re-expand toggle works
+      fireEvent.click(within(reportDrawer).getByTestId('toggle-scan-breakdown-btn'));
+      expect(within(reportDrawer).queryByTestId('scan-breakdown-panel')).not.toBeInTheDocument();
+      fireEvent.click(within(reportDrawer).getByTestId('toggle-scan-breakdown-btn'));
+      expect(within(reportDrawer).getByTestId('scan-breakdown-panel')).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('preserves last-known-good postings on transient ATS failure without stale-wiping them', async () => {
+    const failingFetch = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      text: async () => 'Service Unavailable'
+    }));
+
+    const out = await runFetchJobs({
+      includeReddit: false,
+      companies: [
+        {
+          company_name: 'CloudSEK',
+          ats_provider: 'greenhouse',
+          board_identifier: 'cloudsek',
+          source_status: 'verified_active'
+        }
+      ],
+      fetchImpl: failingFetch,
+      writeFiles: false,
+      delayMs: 0,
+      nowIso: '2028-01-15T01:30:00.000Z',
+      maxPostingAgeDays: 60
+    });
+
+    const cloudsekHealth = out.healthOut.sources.find((s) => s.sourceName === 'CloudSEK');
+    expect(cloudsekHealth.status).not.toBe('healthy');
+    expect(cloudsekHealth.filterReasons.retainedOnFailure).toBeGreaterThan(0);
+    expect(out.feedOut.jobs.some((j) => j.company === 'CloudSEK')).toBe(true);
+  });
+});

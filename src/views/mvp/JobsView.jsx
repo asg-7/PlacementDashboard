@@ -103,6 +103,71 @@ const PROVIDER_LABELS = {
 };
 
 const SOCIAL_PROVIDERS = new Set(['reddit', 'x_twitter', 'dailyfreshjobs']);
+const DEFAULT_MAX_POSTING_AGE_DAYS = 60;
+
+function isSeniorOrIneligibleLocal(job) {
+  return (
+    job?.eligibilityResult === 'likely_ineligible' ||
+    job?.eligibilityResult === 'not_eligible' ||
+    job?.eligibilityResult === 'senior'
+  );
+}
+
+function isPostingStaleLocal(job, maxAgeDays = DEFAULT_MAX_POSTING_AGE_DAYS) {
+  const raw = job?.postingDate || job?.posted_date || job?.sourcePostedAt || '';
+  if (!raw) return false;
+  const postedMs = new Date(raw).getTime();
+  if (!Number.isFinite(postedMs)) return false;
+  const ageDays = Math.floor((Date.now() - postedMs) / 86400000);
+  return ageDays > maxAgeDays;
+}
+
+function isConfirmedFresherEligibleLocal(job) {
+  return ['eligible', 'likely_eligible', 'internship_ppo_verified'].includes(job?.eligibilityResult);
+}
+
+function summarizeFreshnessAndEligibility(jobs = [], maxAgeDays = DEFAULT_MAX_POSTING_AGE_DAYS) {
+  let fresherEligibleCount = 0;
+  let needsReviewCount = 0;
+  let staleExcludedCount = 0;
+  let seniorExcludedCount = 0;
+  for (const job of jobs) {
+    const isSenior = isSeniorOrIneligibleLocal(job);
+    const isStale = isPostingStaleLocal(job, maxAgeDays);
+    if (isSenior) seniorExcludedCount += 1;
+    if (isStale) staleExcludedCount += 1;
+    if (!isSenior && !isStale) {
+      if (isConfirmedFresherEligibleLocal(job)) fresherEligibleCount += 1;
+      else needsReviewCount += 1;
+    }
+  }
+  return { fresherEligibleCount, needsReviewCount, staleExcludedCount, seniorExcludedCount };
+}
+
+function formatFilterReasons(sr = {}) {
+  const parts = [];
+  const reasons = sr.filterReasons || {};
+  if (reasons.nonRelevantLocationOrRole > 0) parts.push(`${reasons.nonRelevantLocationOrRole} non-target loc/role`);
+  if (reasons.excludedNonMatch > 0) parts.push(`${reasons.excludedNonMatch} non-matching`);
+  if (reasons.discussionsExcluded > 0) parts.push(`${reasons.discussionsExcluded} discussions`);
+  if (reasons.staleOver60d > 0) parts.push(`${reasons.staleOver60d} stale >60d`);
+  if (reasons.seniorOrIneligible > 0) parts.push(`${reasons.seniorOrIneligible} senior/inelig`);
+  if (sr.error) parts.push(sr.error);
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
+function getSourceModeLabel(sr = {}) {
+  if (sr.modeLabel) return sr.modeLabel;
+  if (sr.mode === 'saved_search' || sr.operationalStatus === 'saved_search_manual') return 'Saved Search';
+  if (
+    sr.mode === 'manual_only' ||
+    sr.operationalStatus === 'manual_or_alert_only' ||
+    sr.operationalStatus === 'manual_or_url_capture'
+  ) {
+    return 'Manual Only';
+  }
+  return 'Live API';
+}
 
 const LEAD_KIND_LABELS = {
   job_post: 'Job post',
@@ -185,6 +250,7 @@ export default function JobsView({
   const [minimumSalaryLpa, setMinimumSalaryLpa] = useState('');
   const [includeUndisclosedSalary, setIncludeUndisclosedSalary] = useState(true);
   const [showIneligible, setShowIneligible] = useState(false);
+  const [showStaleJobs, setShowStaleJobs] = useState(false);
   const [showClosedHistory, setShowClosedHistory] = useState(false);
   const [showSocialLeadsDrawer, setShowSocialLeadsDrawer] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -196,6 +262,7 @@ export default function JobsView({
   const [benchmarkJobId, setBenchmarkJobId] = useState(null);
   const [scanningJobs, setScanningJobs] = useState(false);
   const [scanReport, setScanReport] = useState(null);
+  const [scanBreakdownExpanded, setScanBreakdownExpanded] = useState(true);
   const [showAlertImporter, setShowAlertImporter] = useState(false);
   const [alertImportText, setAlertImportText] = useState('');
   const [alertProvider, setAlertProvider] = useState('auto');
@@ -855,6 +922,7 @@ export default function JobsView({
       if (!scan.ok && scan.bridgeOffline) {
         scan = await discoverAllPermittedSources({
           companies: state.companies || [],
+          existingJobs: state.jobs || [],
           includeAts: true,
           includeYc: true,
           includeReddit: includeRedditInScan,
@@ -874,16 +942,27 @@ export default function JobsView({
         Object.assign(draft, merged.nextState);
         reportRef = merged.refreshRun;
       });
+      const freshnessSummary =
+        scan.freshnessSummary || summarizeFreshnessAndEligibility(discoveredJobs, DEFAULT_MAX_POSTING_AGE_DAYS);
+      const normalizedSourceReports = (scan.sourceReports || []).map((sr) => ({
+        ...sr,
+        modeLabel: getSourceModeLabel(sr)
+      }));
       setScanReport({
         scannedAt: scan.scannedAt || new Date().toISOString(),
         retrievedTotal: scan.retrievedTotal ?? discoveredJobs.length,
         duplicatesLinked: scan.duplicatesLinked ?? reportRef?.counts?.duplicatesLinked ?? 0,
         newCount: reportRef?.counts?.new ?? 0,
-        sourceReports: scan.sourceReports || [],
+        fresherEligibleCount: freshnessSummary.fresherEligibleCount ?? 0,
+        needsReviewCount: freshnessSummary.needsReviewCount ?? 0,
+        staleExcludedCount: freshnessSummary.staleExcludedCount ?? 0,
+        seniorExcludedCount: freshnessSummary.seniorExcludedCount ?? 0,
+        sourceReports: normalizedSourceReports,
         redditSummary: scan.redditSummary || null
       });
+      setScanBreakdownExpanded(true);
       addToast(
-        `Scan complete: ${discoveredJobs.length} canonical jobs evaluated (+${reportRef?.counts?.new || 0} new) ✓`,
+        `Scan complete: ${freshnessSummary.fresherEligibleCount ?? 0} fresher-eligible, ${freshnessSummary.needsReviewCount ?? 0} needs review (${discoveredJobs.length} total, +${reportRef?.counts?.new || 0} new) ✓`,
         'success'
       );
     } finally {
@@ -927,18 +1006,23 @@ export default function JobsView({
   const openFilteredJobs = filteredJobs.filter(
     (j) => j.activeStatus !== 'Closed' && j.activeStatus !== 'Expired'
   );
+  const isUserOwnedJob = (j) => {
+    const appState = jobMetaMap.get(j.id)?.appState;
+    return Boolean(
+      appState?.applied ||
+        j.saved ||
+        (j.applicationStatus && j.applicationStatus !== 'Discovered')
+    );
+  };
+  const ineligibleJobs = openFilteredJobs.filter((j) => isSeniorOrIneligibleLocal(j) && !isUserOwnedJob(j));
+  const staleJobs = openFilteredJobs.filter(
+    (j) => !isSeniorOrIneligibleLocal(j) && isPostingStaleLocal(j, DEFAULT_MAX_POSTING_AGE_DAYS) && !isUserOwnedJob(j)
+  );
   const primaryJobs = openFilteredJobs.filter(
-    (j) =>
-      j.eligibilityResult !== 'likely_ineligible' &&
-      j.eligibilityResult !== 'not_eligible' &&
-      j.eligibilityResult !== 'senior'
+    (j) => isUserOwnedJob(j) || (!isSeniorOrIneligibleLocal(j) && !isPostingStaleLocal(j, DEFAULT_MAX_POSTING_AGE_DAYS))
   );
-  const ineligibleJobs = openFilteredJobs.filter(
-    (j) =>
-      j.eligibilityResult === 'likely_ineligible' ||
-      j.eligibilityResult === 'not_eligible' ||
-      j.eligibilityResult === 'senior'
-  );
+  const confirmedFresherJobsCount = primaryJobs.filter(isConfirmedFresherEligibleLocal).length;
+  const unclearReviewJobsCount = primaryJobs.length - confirmedFresherJobsCount;
   const latestRefreshRun = (state.refreshRuns || [])[0] || null;
 
   const feedStale = isFeedRefreshStale(state.meta?.lastJobRefreshAt);
@@ -1000,6 +1084,12 @@ export default function JobsView({
                 </span>
               )}
               {stale && <span className="mvp-badge mvp-badge-warn">stale (&gt;7d)</span>}
+              {!postedDateStr && <span className="mvp-badge mvp-badge-neutral">Posting date missing</span>}
+              {postedDateStr && job.postingDateReliability === 'updated_at_fallback' && (
+                <span className="mvp-badge mvp-badge-neutral" title="Derived from ATS updated_at edit timestamp (publish date omitted)">
+                  Date from edit timestamp
+                </span>
+              )}
             </div>
 
             {/* Line 2: Key Decision Metadata */}
@@ -1345,30 +1435,106 @@ export default function JobsView({
 
       {scanReport && (
         <div className="card" data-testid="scan-report-drawer">
-          <div className="card-header-row">
-            <strong>
-              Scan Complete ({scanReport.scannedAt.slice(0, 16).replace('T', ' ')}) — {scanReport.retrievedTotal} retrieved · +{scanReport.newCount} new · {scanReport.duplicatesLinked} duplicates merged
-            </strong>
-            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setScanReport(null)}>
-              Dismiss
-            </button>
-          </div>
-          {scanReport.redditSummary && (
-            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '12px' }} data-testid="scan-reddit-summary">
-              <strong>Reddit ({scanReport.redditSummary.communitiesChecked} communities):</strong>{' '}
-              {scanReport.redditSummary.retrievedPosts} social post(s) retrieved ·{' '}
-              {scanReport.redditSummary.jobLeads} job lead(s) ·{' '}
-              {scanReport.redditSummary.referralLeads} referral lead(s) ·{' '}
-              {scanReport.redditSummary.needsReview} need review ·{' '}
-              {scanReport.redditSummary.blockedCount + scanReport.redditSummary.errorCount} blocked/failed
+          <div className="card-header-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <div>
+              <strong>
+                Scan Report ({scanReport.scannedAt.slice(0, 16).replace('T', ' ')})
+              </strong>
+              <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '2px' }}>
+                Confirmed fresher-eligible: <strong>{scanReport.fresherEligibleCount ?? 0}</strong> · Unclear / needs review:{' '}
+                <strong>{scanReport.needsReviewCount ?? 0}</strong> · Senior/ineligible excluded:{' '}
+                <strong>{scanReport.seniorExcludedCount ?? 0}</strong> · Stale (&gt;{DEFAULT_MAX_POSTING_AGE_DAYS}d) excluded:{' '}
+                <strong>{scanReport.staleExcludedCount ?? 0}</strong> · Raw retrieved:{' '}
+                <strong>{scanReport.retrievedTotal}</strong> · +New: <strong>{scanReport.newCount}</strong> · Duplicates merged:{' '}
+                <strong>{scanReport.duplicatesLinked}</strong>
+              </div>
             </div>
-          )}
-          {scanReport.sourceReports?.length > 0 && (
-            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '11px' }}>
-              {scanReport.sourceReports
-                .slice(0, 14)
-                .map((sr) => `${sr.sourceName}: ${sr.operationalStatus} (${sr.filteredCount ?? sr.retrievedCount ?? 0})`)
-                .join(' · ')}
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => setScanBreakdownExpanded((p) => !p)}
+                aria-expanded={scanBreakdownExpanded}
+                data-testid="toggle-scan-breakdown-btn"
+              >
+                {scanBreakdownExpanded ? 'Hide source breakdown' : `Show source breakdown (${(scanReport.sourceReports || []).length})`}
+              </button>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setScanReport(null)}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+
+          {scanBreakdownExpanded && (
+            <div style={{ marginTop: '10px' }} data-testid="scan-breakdown-panel">
+              {scanReport.redditSummary && (
+                <div className="mvp-elig-box" style={{ marginBottom: '10px', fontSize: '12px' }} data-testid="scan-reddit-summary">
+                  <strong>Reddit Community Breakdown ({scanReport.redditSummary.communitiesChecked} communities):</strong>{' '}
+                  {scanReport.redditSummary.retrievedPosts} social post(s) retrieved ·{' '}
+                  {scanReport.redditSummary.jobLeads} job lead(s) ·{' '}
+                  {scanReport.redditSummary.referralLeads} referral lead(s) ·{' '}
+                  {scanReport.redditSummary.needsReview} need review ·{' '}
+                  {scanReport.redditSummary.blockedCount + scanReport.redditSummary.errorCount} blocked/failed
+                </div>
+              )}
+
+              {scanReport.sourceReports?.length > 0 && (
+                <div className="mvp-table-wrap">
+                  <table className="mvp-table" aria-label="Scan source breakdown">
+                    <thead>
+                      <tr>
+                        <th>Source</th>
+                        <th>Mode</th>
+                        <th>Status</th>
+                        <th>Requested</th>
+                        <th>Retrieved</th>
+                        <th>Filtered</th>
+                        <th>New</th>
+                        <th>Dupes</th>
+                        <th>Filter Reasons / Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scanReport.sourceReports.map((sr, idx) => {
+                        const modeLabel = sr.modeLabel || getSourceModeLabel(sr);
+                        const modeClass =
+                          modeLabel === 'Live API'
+                            ? 'mvp-badge-likely_eligible'
+                            : modeLabel === 'Saved Search'
+                              ? 'mvp-badge-warn'
+                              : 'mvp-badge-neutral';
+                        const statusClass =
+                          sr.operationalStatus === 'healthy'
+                            ? 'mvp-badge-likely_eligible'
+                            : sr.operationalStatus === 'error' ||
+                                sr.operationalStatus === 'rate_limited_or_blocked' ||
+                                sr.operationalStatus === 'runner_blocked'
+                              ? 'mvp-badge-likely_ineligible'
+                              : 'mvp-badge-neutral';
+                        return (
+                          <tr key={`${sr.sourceId || sr.sourceName}-${idx}`}>
+                            <td><strong>{sr.sourceName}</strong></td>
+                            <td>
+                              <span className={`mvp-badge ${modeClass}`}>{modeLabel}</span>
+                            </td>
+                            <td>
+                              <span className={`mvp-badge ${statusClass}`}>{sr.operationalStatus}</span>
+                            </td>
+                            <td style={{ fontSize: '11.5px', whiteSpace: 'nowrap' }}>
+                              {sr.requestedAt ? sr.requestedAt.slice(11, 19) + 'Z' : '—'}
+                            </td>
+                            <td>{sr.retrievedCount ?? 0}</td>
+                            <td>{sr.filteredCount ?? 0}</td>
+                            <td>{sr.newCount ?? 0}</td>
+                            <td>{sr.duplicateCount ?? 0}</td>
+                            <td style={{ fontSize: '11.5px', maxWidth: '340px' }}>{formatFilterReasons(sr)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1944,7 +2110,10 @@ export default function JobsView({
             )}
 
             <div className="mvp-muted-note" style={{ marginTop: '8px', fontSize: '12px' }} data-testid="jobs-result-count">
-              Showing <strong>{openFilteredJobs.length}</strong> open ({primaryJobs.length} recommended · {ineligibleJobs.length} senior/ineligible) ·{' '}
+              Showing <strong>{primaryJobs.length}</strong> open ({confirmedFresherJobsCount} fresher-eligible ·{' '}
+              {unclearReviewJobsCount} unclear/needs review) ·{' '}
+              <strong>{ineligibleJobs.length}</strong> senior/ineligible excluded ·{' '}
+              <strong>{staleJobs.length}</strong> stale (&gt;{DEFAULT_MAX_POSTING_AGE_DAYS}d) excluded ·{' '}
               <strong>{closedJobs.length}</strong> closed/expired
             </div>
           </div>
@@ -2077,7 +2246,7 @@ export default function JobsView({
           </div>
             </section>
           )}
-          {primaryJobs.length === 0 && ineligibleJobs.length === 0 ? (
+          {primaryJobs.length === 0 && ineligibleJobs.length === 0 && staleJobs.length === 0 ? (
             <div className="card mvp-empty">
               No {EMPLOYMENT_TYPES.find((t) => t.id === employmentFilter)?.label.toLowerCase()} jobs match your filters. Click <strong>+ Add Job</strong> to capture a real opportunity manually.
             </div>
@@ -2100,6 +2269,26 @@ export default function JobsView({
                   {showIneligible && (
                     <div className="mvp-stack" style={{ marginTop: '12px' }}>
                       {ineligibleJobs.map(renderJobCard)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {staleJobs.length > 0 && (
+                <div className="card" style={{ marginTop: '12px' }} data-testid="stale-jobs-drawer">
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowStaleJobs(!showStaleJobs)}
+                    aria-expanded={showStaleJobs}
+                  >
+                    {showStaleJobs ? 'Hide' : 'Show'} Stale Postings Excluded &gt;{DEFAULT_MAX_POSTING_AGE_DAYS}d ({staleJobs.length})
+                  </button>
+                  <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                    Listings posted more than {DEFAULT_MAX_POSTING_AGE_DAYS} days ago are excluded from primary entry-level recommendations.
+                  </p>
+                  {showStaleJobs && (
+                    <div className="mvp-stack" style={{ marginTop: '12px' }}>
+                      {staleJobs.map(renderJobCard)}
                     </div>
                   )}
                 </div>

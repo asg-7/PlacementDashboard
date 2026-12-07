@@ -368,6 +368,7 @@ export function createJob(input = {}) {
     },
     applicationDeadline: input.applicationDeadline || '',
     postingDate: input.postingDate || '',
+    postingDateReliability: input.postingDateReliability || (input.postingDate ? 'publish_date' : 'missing'),
     discoveredDate: input.discoveredDate || input.firstSeen || nowIso,
     firstSeen: input.firstSeen || nowIso,
     lastSeen: input.lastSeen || nowIso,
@@ -418,6 +419,7 @@ export function createCompany(input = {}, idx = 0) {
     careers_url: input.careers_url ?? input.official_careers_url ?? null,
     ats_type: input.ats_type || input.ats_provider || 'unknown',
     ats_provider: input.ats_provider || input.ats_type || 'unknown',
+    board_identifier: input.board_identifier ?? input.ats_board_slug ?? input.ats_identifier ?? null,
     ats_identifier: input.ats_identifier ?? input.ats_board_slug ?? null,
     ats_board_slug: input.ats_board_slug ?? input.ats_identifier ?? null,
     ats_board_url: input.ats_board_url ?? null,
@@ -429,6 +431,7 @@ export function createCompany(input = {}, idx = 0) {
     source_checked_at: input.source_checked_at ?? input.last_verified ?? null,
     last_verified: input.last_verified ?? null,
     last_tested_at: input.last_tested_at ?? input.last_verified ?? null,
+    source_status: input.source_status || input.test_status || 'unverified',
     test_status: input.test_status || input.source_status || 'unverified',
     notes: input.notes || ''
   };

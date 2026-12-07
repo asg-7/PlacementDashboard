@@ -1,7 +1,9 @@
 import { createJob, createJobSource } from '../../domain/canonicalModel.js';
-import { classifyJobEligibility } from '../../domain/jobClassifier.js';
+import { classifyExperienceBand, classifyJobEligibility } from '../../domain/jobClassifier.js';
 import { classifyLocationPriority } from '../../domain/jobParser.js';
 import { parseAndNormalizeSalary } from '../../domain/jobIntelligence.js';
+import { inferRoleFamilyWithConfidence } from '../../domain/rolePrep.js';
+import { inferRoleLane } from '../../utils/eligibility.js';
 import { prepareJobDescriptionForStorage } from '../../utils/jdCompression.js';
 import { stripHtml } from '../../utils/feeds.js';
 
@@ -27,9 +29,9 @@ export async function fetchYcJobs({
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Public Hacker News Algolia API for YC/startup "Ask HN: Who is hiring" posts (documented public search API)
+    // Public Hacker News Algolia API ordered by date for the latest "Ask HN: Who is hiring" thread
     const searchResp = await fetchImpl(
-      'https://hn.algolia.com/api/v1/search?query=%22Who%20is%20hiring%22&tags=story&hitsPerPage=1',
+      'https://hn.algolia.com/api/v1/search_by_date?query=%22Who%20is%20hiring%22&tags=story&hitsPerPage=1',
       { signal: controller.signal }
     );
     if (!searchResp.ok) {
@@ -92,7 +94,21 @@ export async function fetchYcJobs({
       const listingUrl = `https://news.ycombinator.com/item?id=${c.id}`;
       const applyUrl = urlMatch ? urlMatch[0] : listingUrl;
       const locInfo = classifyLocationPriority(location);
-      const elig = classifyJobEligibility({ title, description: plain, location: locInfo.normalizedLocation }, settings);
+      const employmentType = /\bintern\b/i.test(plain) ? 'internship' : 'full_time';
+      const elig = classifyJobEligibility({ title, description: plain, location: locInfo.normalizedLocation, employmentType }, settings);
+      const expInfo = classifyExperienceBand({ title, description: plain });
+      const roleInfo = inferRoleFamilyWithConfidence({ title, jobDescription: plain });
+      const roleLane = inferRoleLane(title, plain);
+      const seniority =
+        elig.label === 'senior' || expInfo.band === '3_plus'
+          ? 'senior'
+          : employmentType === 'internship'
+            ? 'internship'
+            : ['eligible', 'likely_eligible'].includes(elig.label) || ['fresher', '0_1', '0_2'].includes(expInfo.band)
+              ? 'entry_level'
+              : expInfo.band === '1_2'
+                ? 'junior_mid'
+                : 'unknown';
       const sal = parseAndNormalizeSalary(plain);
       const storedJd = prepareJobDescriptionForStorage(plain, false);
 
@@ -110,9 +126,15 @@ export async function fetchYcJobs({
         location: locInfo.normalizedLocation,
         locationPriorityRank: locInfo.priorityRank,
         workMode: /\bremote\b/i.test(plain) ? 'remote' : 'unknown',
-        employmentType: /\bintern\b/i.test(plain) ? 'internship' : 'full_time',
+        employmentType,
         jobDescriptionCompressed: storedJd.compressed,
         jdTruncated: storedJd.truncated,
+        requiredExperience: expInfo.evidence || '',
+        experienceBand: expInfo.band,
+        experienceEvidence: expInfo.evidence || '',
+        roleFitResult: roleLane,
+        roleFamily: roleInfo.family,
+        seniority,
         salaryStatus: sal.disclosureStatus === 'disclosed' ? 'employer-provided' : 'undisclosed',
         disclosedSalaryRange: sal.disclosureStatus === 'disclosed' ? sal.summary : '',
         postingDate: c.created_at ? c.created_at.slice(0, 10) : '',

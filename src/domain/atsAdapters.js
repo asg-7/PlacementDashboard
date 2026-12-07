@@ -1,6 +1,8 @@
 import { createJob, createJobSource } from './canonicalModel.js';
-import { classifyJobEligibility } from './jobClassifier.js';
+import { classifyExperienceBand, classifyJobEligibility } from './jobClassifier.js';
 import { classifyLocationPriority } from './jobParser.js';
+import { inferRoleFamilyWithConfidence } from './rolePrep.js';
+import { inferRoleLane } from '../utils/eligibility.js';
 import { inferEmploymentType, stripHtml } from '../utils/feeds.js';
 
 export const SUPPORTED_ATS_PROVIDERS = ['greenhouse', 'lever', 'ashby', 'smartrecruiters'];
@@ -83,15 +85,30 @@ function buildNormalizedAtsJob({
   employmentType,
   description,
   postingDate,
+  postingDateReliability = 'missing',
   nowIso,
   settings = {}
 }) {
   const cleanJd = String(description || '').slice(0, 15000);
+  const resolvedEmploymentType = employmentType || inferEmploymentType(title);
   const locInfo = classifyLocationPriority(location);
   const elig = classifyJobEligibility(
-    { title, description: cleanJd, location: locInfo.normalizedLocation, employmentType },
+    { title, description: cleanJd, location: locInfo.normalizedLocation, employmentType: resolvedEmploymentType },
     settings
   );
+  const expInfo = classifyExperienceBand({ title, description: cleanJd });
+  const roleInfo = inferRoleFamilyWithConfidence({ title, jobDescription: cleanJd });
+  const roleLane = inferRoleLane(title, cleanJd);
+  const seniority =
+    elig.label === 'senior' || expInfo.band === '3_plus'
+      ? 'senior'
+      : resolvedEmploymentType === 'internship'
+        ? 'internship'
+        : ['eligible', 'likely_eligible'].includes(elig.label) || ['fresher', '0_1', '0_2'].includes(expInfo.band)
+          ? 'entry_level'
+          : expInfo.band === '1_2'
+            ? 'junior_mid'
+            : 'unknown';
 
   const sourceIdentifier = `${atsProvider}:${externalId}`;
   const canonicalSeed = {
@@ -118,9 +135,16 @@ function buildNormalizedAtsJob({
     location: locInfo.normalizedLocation,
     locationPriorityRank: locInfo.priorityRank,
     workMode: workMode || 'unknown',
-    employmentType: employmentType || inferEmploymentType(title),
+    employmentType: resolvedEmploymentType,
     jobDescription: cleanJd,
+    requiredExperience: expInfo.evidence || '',
+    experienceBand: expInfo.band,
+    experienceEvidence: expInfo.evidence || '',
+    roleFitResult: roleLane,
+    roleFamily: roleInfo.family,
+    seniority,
     postingDate: postingDate || '',
+    postingDateReliability: postingDate ? postingDateReliability : 'missing',
     discoveredDate: nowIso,
     firstSeen: nowIso,
     lastSeen: nowIso,
@@ -171,6 +195,12 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
     if (!item || typeof item !== 'object') continue;
     if (provider === 'greenhouse') {
       if (!item.id || !item.title) continue;
+      const publishedRaw = item.first_published || item.updated_at || '';
+      const postingDateReliability = item.first_published
+        ? 'publish_date'
+        : item.updated_at
+          ? 'updated_at_fallback'
+          : 'missing';
       normalized.push(
         buildNormalizedAtsJob({
           companyName,
@@ -184,13 +214,15 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
           workMode: /remote/i.test(item.location?.name || '') ? 'remote' : 'unknown',
           employmentType: inferEmploymentType(item.title),
           description: stripHtml(item.content || ''),
-          postingDate: item.updated_at ? String(item.updated_at).slice(0, 10) : '',
+          postingDate: publishedRaw ? String(publishedRaw).slice(0, 10) : '',
+          postingDateReliability,
           nowIso,
           settings
         })
       );
     } else if (provider === 'lever') {
       if (!item.id || !item.text) continue;
+      const hasDate = Boolean(item.createdAt);
       normalized.push(
         buildNormalizedAtsJob({
           companyName,
@@ -204,13 +236,15 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
           workMode: /remote/i.test(`${item.workplaceType || ''} ${item.categories?.location || ''}`) ? 'remote' : 'unknown',
           employmentType: inferEmploymentType(item.text, item.categories?.commitment),
           description: item.descriptionPlain || stripHtml(item.description || ''),
-          postingDate: item.createdAt ? new Date(item.createdAt).toISOString().slice(0, 10) : '',
+          postingDate: hasDate ? new Date(item.createdAt).toISOString().slice(0, 10) : '',
+          postingDateReliability: hasDate ? 'publish_date' : 'missing',
           nowIso,
           settings
         })
       );
     } else if (provider === 'ashby') {
       if (!item.id || !item.title) continue;
+      const hasDate = Boolean(item.publishedAt);
       normalized.push(
         buildNormalizedAtsJob({
           companyName,
@@ -224,7 +258,8 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
           workMode: item.isRemote ? 'remote' : 'unknown',
           employmentType: inferEmploymentType(item.title, item.employmentType),
           description: item.descriptionPlain || stripHtml(item.descriptionHtml || ''),
-          postingDate: item.publishedAt ? String(item.publishedAt).slice(0, 10) : '',
+          postingDate: hasDate ? String(item.publishedAt).slice(0, 10) : '',
+          postingDateReliability: hasDate ? 'publish_date' : 'missing',
           nowIso,
           settings
         })
@@ -232,6 +267,7 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
     } else if (provider === 'smartrecruiters') {
       if (!item.id || !item.name) continue;
       const loc = [item.location?.city, item.location?.country].filter(Boolean).join(', ');
+      const hasDate = Boolean(item.releasedDate);
       normalized.push(
         buildNormalizedAtsJob({
           companyName,
@@ -250,7 +286,8 @@ export function normalizeProviderItems(companyName, atsProvider, boardIdentifier
               item.name ||
               ''
           ),
-          postingDate: item.releasedDate ? String(item.releasedDate).slice(0, 10) : '',
+          postingDate: hasDate ? String(item.releasedDate).slice(0, 10) : '',
+          postingDateReliability: hasDate ? 'publish_date' : 'missing',
           nowIso,
           settings
         })

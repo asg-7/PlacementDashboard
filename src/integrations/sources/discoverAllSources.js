@@ -1,7 +1,36 @@
 import { runCompanyDiscoveryBatch } from '../../domain/atsAdapters.js';
-import { deduplicateJobsCanonical } from '../../domain/jobDeduplication.js';
+import { deduplicateJobsCanonical, findDuplicateMatch } from '../../domain/jobDeduplication.js';
 import { fetchYcJobs } from './yc.js';
 import { DEFAULT_REDDIT_COMMUNITIES, fetchRedditCommunities } from './reddit.js';
+
+function countNewAndDuplicatesForJobs(sourceJobs = [], existingJobs = [], maxPostingAgeDays = 60, nowIso = new Date().toISOString()) {
+  let newCount = 0;
+  let duplicateCount = 0;
+  let staleCount = 0;
+  let seniorCount = 0;
+  const seenKeys = new Set();
+  const nowMs = new Date(nowIso).getTime();
+
+  for (const job of sourceJobs) {
+    const rawDate = job.postingDate || job.posted_date || job.sourcePostedAt || '';
+    const postedMs = rawDate ? new Date(rawDate).getTime() : NaN;
+    if (Number.isFinite(postedMs) && Number.isFinite(nowMs) && Math.floor((nowMs - postedMs) / 86400000) > maxPostingAgeDays) {
+      staleCount += 1;
+    }
+    if (['senior', 'likely_ineligible', 'not_eligible'].includes(job.eligibilityResult)) {
+      seniorCount += 1;
+    }
+
+    const dedupeKey = `${String(job.company || '').toLowerCase()}|${String(job.title || '').toLowerCase()}|${job.officialApplicationUrl || job.canonicalJobUrl || job.externalJobId || ''}`;
+    if (seenKeys.has(dedupeKey) || (existingJobs.length > 0 && findDuplicateMatch(job, existingJobs))) {
+      duplicateCount += 1;
+    } else {
+      seenKeys.add(dedupeKey);
+      newCount += 1;
+    }
+  }
+  return { newCount, duplicateCount, staleCount, seniorCount };
+}
 
 export const DEFAULT_X_SAVED_SEARCHES = [
   {
@@ -71,13 +100,15 @@ export const SOURCE_CAPABILITY_MANIFEST = [
 
 export async function discoverAllPermittedSources({
   companies = [],
+  existingJobs = [],
   includeAts = true,
   includeYc = true,
   includeReddit = false,
   subreddits = DEFAULT_REDDIT_COMMUNITIES.filter((c) => c.enabled),
   fetchImpl = globalThis.fetch,
   nowIso = new Date().toISOString(),
-  settings = {}
+  settings = {},
+  maxPostingAgeDays = 60
 } = {}) {
   const sourceReports = [];
   const rawJobs = [];
@@ -86,20 +117,32 @@ export async function discoverAllPermittedSources({
   const tasks = [];
 
   if (includeAts) {
-    const verified = (companies || []).filter((c) => c.source_status === 'verified_active');
+    const verified = (companies || []).filter((c) => (c.source_status || c.test_status) === 'verified_active');
     if (verified.length > 0) {
+      const atsRequestedAt = new Date().toISOString();
       tasks.push(
         runCompanyDiscoveryBatch(verified, { fetchImpl, nowIso, settings }).then((batch) => {
           for (const r of batch.results) {
-            rawJobs.push(...(r.jobs || []));
+            const jobs = r.jobs || [];
+            rawJobs.push(...jobs);
+            const counts = countNewAndDuplicatesForJobs(jobs, existingJobs, maxPostingAgeDays, nowIso);
             sourceReports.push({
               sourceId: `${r.atsProvider}:${r.companyName}`,
               sourceName: `${r.companyName} (${r.atsProvider})`,
+              mode: 'live_api',
+              modeLabel: 'Live API',
+              requestedAt: atsRequestedAt,
               operationalStatus: r.ok ? 'healthy' : 'error',
               lastSuccessfulScan: r.ok ? nowIso : null,
               retrievedCount: r.rawCount || 0,
-              filteredCount: (r.jobs || []).length,
+              filteredCount: jobs.length,
+              newCount: counts.newCount,
+              duplicateCount: counts.duplicateCount,
               failedCount: r.ok ? 0 : 1,
+              filterReasons: {
+                staleOver60d: counts.staleCount,
+                seniorOrIneligible: counts.seniorCount
+              },
               error: r.error || null
             });
           }
@@ -109,17 +152,31 @@ export async function discoverAllPermittedSources({
   }
 
   if (includeYc) {
+    const ycRequestedAt = new Date().toISOString();
     tasks.push(
       fetchYcJobs({ fetchImpl, nowIso, settings }).then((res) => {
-        rawJobs.push(...(res.jobs || []));
+        const jobs = res.jobs || [];
+        rawJobs.push(...jobs);
+        const counts = countNewAndDuplicatesForJobs(jobs, existingJobs, maxPostingAgeDays, nowIso);
+        const excludedNonMatch = Math.max(0, (res.retrievedCount || 0) - jobs.length);
         sourceReports.push({
           sourceId: 'yc',
           sourceName: res.sourceName,
+          mode: 'live_api',
+          modeLabel: 'Live API',
+          requestedAt: ycRequestedAt,
           operationalStatus: res.operationalStatus,
           lastSuccessfulScan: res.success ? nowIso : null,
           retrievedCount: res.retrievedCount || 0,
-          filteredCount: (res.jobs || []).length,
+          filteredCount: jobs.length,
+          newCount: counts.newCount,
+          duplicateCount: counts.duplicateCount,
           failedCount: res.success ? 0 : 1,
+          filterReasons: {
+            excludedNonMatch,
+            staleOver60d: counts.staleCount,
+            seniorOrIneligible: counts.seniorCount
+          },
           error: res.error || null
         });
       })
@@ -127,10 +184,32 @@ export async function discoverAllPermittedSources({
   }
 
   if (includeReddit) {
+    const redditRequestedAt = new Date().toISOString();
     tasks.push(
       fetchRedditCommunities({ subreddits, fetchImpl, nowIso, settings }).then((res) => {
-        rawJobs.push(...(res.jobs || []));
-        sourceReports.push(...(res.sourceReports || []));
+        const allRedditJobs = res.jobs || [];
+        rawJobs.push(...allRedditJobs);
+        sourceReports.push(
+          ...(res.sourceReports || []).map((sr) => {
+            const subJobs = allRedditJobs.filter(
+              (j) => String(j.subreddit || '').toLowerCase() === String(sr.subreddit || '').toLowerCase()
+            );
+            const counts = countNewAndDuplicatesForJobs(subJobs, existingJobs, maxPostingAgeDays, nowIso);
+            return {
+              ...sr,
+              mode: 'live_with_fallback',
+              modeLabel: 'Live API',
+              requestedAt: redditRequestedAt,
+              newCount: counts.newCount,
+              duplicateCount: counts.duplicateCount,
+              filterReasons: {
+                discussionsExcluded: sr.discussionsFilteredCount || 0,
+                staleOver60d: counts.staleCount,
+                seniorOrIneligible: counts.seniorCount
+              }
+            };
+          })
+        );
         redditSummary = res.summary || null;
       })
     );
@@ -144,6 +223,9 @@ export async function discoverAllPermittedSources({
       sourceReports.push({
         sourceId: cap.id,
         sourceName: cap.name,
+        mode: cap.mode === 'saved_search_manual' ? 'saved_search' : 'manual_only',
+        modeLabel: cap.mode === 'saved_search_manual' ? 'Saved Search' : 'Manual Only',
+        requestedAt: null,
         operationalStatus:
           cap.mode === 'alert_or_manual_only'
             ? 'manual_or_alert_only'
@@ -153,20 +235,51 @@ export async function discoverAllPermittedSources({
         lastSuccessfulScan: null,
         retrievedCount: 0,
         filteredCount: 0,
+        newCount: 0,
+        duplicateCount: 0,
         failedCount: 0,
+        filterReasons: null,
         error: cap.note
       });
     }
   }
 
   const deduped = deduplicateJobsCanonical(rawJobs);
+  const dedupedJobs = deduped.jobs || [];
+  const nowMs = new Date(nowIso).getTime();
+  let staleExcludedCount = 0;
+  let seniorExcludedCount = 0;
+  let fresherEligibleCount = 0;
+  let needsReviewCount = 0;
+  for (const job of dedupedJobs) {
+    const rawDate = job.postingDate || job.posted_date || job.sourcePostedAt || '';
+    const postedMs = rawDate ? new Date(rawDate).getTime() : NaN;
+    const ageDays = Number.isFinite(postedMs) && Number.isFinite(nowMs) ? Math.floor((nowMs - postedMs) / 86400000) : null;
+    const isStale = ageDays !== null && ageDays > maxPostingAgeDays;
+    const isSenior = ['senior', 'likely_ineligible', 'not_eligible'].includes(job.eligibilityResult);
+    const isFresherEligible = ['eligible', 'likely_eligible', 'internship_ppo_verified'].includes(job.eligibilityResult);
+    if (isStale) staleExcludedCount += 1;
+    if (isSenior) seniorExcludedCount += 1;
+    if (!isStale && !isSenior) {
+      if (isFresherEligible) fresherEligibleCount += 1;
+      else needsReviewCount += 1;
+    }
+  }
 
   return {
     scannedAt: nowIso,
     retrievedTotal: rawJobs.length,
     duplicatesLinked: deduped.duplicatesLinked || 0,
-    jobs: deduped.jobs || [],
+    jobs: dedupedJobs,
     sourceReports,
-    redditSummary
+    redditSummary,
+    freshnessSummary: {
+      maxPostingAgeDays,
+      totalDiscovered: dedupedJobs.length,
+      fresherEligibleCount,
+      needsReviewCount,
+      staleExcludedCount,
+      seniorExcludedCount
+    }
   };
 }

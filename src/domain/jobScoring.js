@@ -288,6 +288,13 @@ export function scoreJobForShortlist(job, context = {}) {
 
   const isClosedOrExpired = job.activeStatus === 'Closed' || job.activeStatus === 'Expired';
   const isDuplicateCollapsed = job.duplicateReviewStatus === 'merged_duplicate';
+  const rawPostedDate = job.postingDate || job.posted_date || job.sourcePostedAt || '';
+  const postedMs = rawPostedDate ? new Date(rawPostedDate).getTime() : NaN;
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const isStalePosting =
+    Number.isFinite(postedMs) &&
+    Number.isFinite(nowMs) &&
+    Math.floor((nowMs - postedMs) / 86400000) > 60;
   const socialLead = isSocialLeadJob(job);
   const isUnverifiedSocialLead =
     socialLead &&
@@ -302,6 +309,7 @@ export function scoreJobForShortlist(job, context = {}) {
     !isExcludedEligibility &&
     !isClosedOrExpired &&
     !isDuplicateCollapsed &&
+    !isStalePosting &&
     !isUnverifiedSocialLead;
 
   return {
@@ -312,6 +320,7 @@ export function scoreJobForShortlist(job, context = {}) {
     matchedSkills: skills.matchedSkills,
     appState,
     eligibleForTop10,
+    isStalePosting,
     freshnessTimestamp:
       job.last_confirmed_active_date ||
       job.lastConfirmedActive ||
@@ -337,6 +346,7 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
     seniorOrIneligible: 0,
     closedOrExpired: 0,
     duplicateCollapsed: 0,
+    stalePosting: 0,
     socialLeadUnverified: 0
   };
 
@@ -360,6 +370,8 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
         job.eligibilityResult === 'likely_ineligible'
       ) {
         exclusionCounts.seniorOrIneligible += 1;
+      } else if (scored.isStalePosting) {
+        exclusionCounts.stalePosting += 1;
       } else {
         exclusionCounts.socialLeadUnverified += 1;
       }
@@ -392,7 +404,11 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
       exclusionCounts.socialLeadUnverified > 0
         ? `, ${exclusionCounts.socialLeadUnverified} unverified social lead(s)`
         : '';
-    shortfallExplanation = `Showing ${top10.length} qualifying job(s) out of ${jobs.length} tracked (excluded ${exclusionCounts.seniorOrIneligible} senior/ineligible, ${exclusionCounts.applied} already applied, ${exclusionCounts.closedOrExpired} closed/expired${socialNote}).`;
+    const staleNote =
+      exclusionCounts.stalePosting > 0
+        ? `, ${exclusionCounts.stalePosting} stale (>60d)`
+        : '';
+    shortfallExplanation = `Showing ${top10.length} qualifying job(s) out of ${jobs.length} tracked (excluded ${exclusionCounts.seniorOrIneligible} senior/ineligible, ${exclusionCounts.applied} already applied, ${exclusionCounts.closedOrExpired} closed/expired${staleNote}${socialNote}).`;
   }
 
   return {
