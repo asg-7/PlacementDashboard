@@ -428,6 +428,37 @@ export default function AccountSyncHub({ state, mutateState, addToast, onNavigat
         </div>
       </div>
 
+      {/* ONE-TAP PLATFORM SHORTCUTS — opens the platform; does not claim account-data sync */}
+      <div className="mvp-checkpoint-card" style={{ marginTop: '12px' }} data-testid="hub-practice-platform-shortcuts">
+        <div className="card-header-row">
+          <strong>Open Practice Platforms</strong>
+          <span className="mvp-badge mvp-badge-neutral">One tap</span>
+        </div>
+        <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
+          Open your coding platform directly. This is a quick link only; submissions and solve counts are not imported by opening the site.
+        </p>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+          <a
+            className="btn btn-ghost btn-xs"
+            href="https://leetcode.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="hub-open-leetcode-btn"
+          >
+            Open LeetCode ↗
+          </a>
+          <a
+            className="btn btn-ghost btn-xs"
+            href="https://www.geeksforgeeks.org/"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="hub-open-gfg-btn"
+          >
+            Open GeeksforGeeks ↗
+          </a>
+        </div>
+      </div>
+
       {/* BULK SUBMISSION EXPORT (HACKERRANK / LEETCODE GDPR JSON / CSV / URL LIST) */}
       <div className="mvp-elig-box" style={{ marginTop: '12px' }}>
         <div className="card-header-row">
