@@ -1,3 +1,12 @@
 {
-  "failures": []
+  "failures": [
+    {
+      "timestamp": "2026-12-07T14:22:41.240Z",
+      "sourceName": "Zeta",
+      "atsType": "lever",
+      "error": "Request timed out",
+      "environment": "local",
+      "retainedPreviousCount": 5
+    }
+  ]
 }

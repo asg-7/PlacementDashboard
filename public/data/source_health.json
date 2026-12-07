@@ -1,109 +1,165 @@
 {
-  "updatedAt": "2026-12-07T12:30:07.308Z",
+  "updatedAt": "2026-12-07T14:23:55.785Z",
   "sources": [
     {
       "sourceName": "Freshworks",
       "atsType": "smartrecruiters",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 110,
-      "jobsAfterFilters": 8,
-      "consecutiveLowYield": 0,
-      "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "jobsAfterFilters": 3,
+      "consecutiveLowYield": 4,
+      "status": "low_yield",
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:23:56.475Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 102,
+        "staleOver60d": 5,
+        "seniorOrIneligible": 3,
+        "freshEntryLevel": 0
+      }
     },
     {
       "sourceName": "Razorpay",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 14,
-      "jobsAfterFilters": 1,
-      "consecutiveLowYield": 1,
+      "jobsReturned": 15,
+      "jobsAfterFilters": 10,
+      "consecutiveLowYield": 0,
       "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:23:58.670Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 4,
+        "staleOver60d": 1,
+        "seniorOrIneligible": 9,
+        "freshEntryLevel": 1
+      }
     },
     {
       "sourceName": "Groww",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 8,
       "jobsAfterFilters": 2,
-      "consecutiveLowYield": 2,
-      "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "consecutiveLowYield": 6,
+      "status": "low_yield",
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:23:59.873Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 5,
+        "staleOver60d": 1,
+        "seniorOrIneligible": 1,
+        "freshEntryLevel": 1
+      }
     },
     {
       "sourceName": "CRED",
       "atsType": "lever",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 11,
-      "jobsAfterFilters": 1,
-      "consecutiveLowYield": 2,
-      "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "jobsAfterFilters": 2,
+      "consecutiveLowYield": 6,
+      "status": "low_yield",
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:24:00.855Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 9,
+        "staleOver60d": 0,
+        "seniorOrIneligible": 1,
+        "freshEntryLevel": 1
+      }
     },
     {
       "sourceName": "Meesho",
       "atsType": "lever",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 60,
-      "jobsAfterFilters": 12,
+      "jobsAfterFilters": 13,
       "consecutiveLowYield": 0,
       "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:24:03.611Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 27,
+        "staleOver60d": 20,
+        "seniorOrIneligible": 9,
+        "freshEntryLevel": 4
+      }
     },
     {
       "sourceName": "Zeta",
       "atsType": "lever",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
-      "errorCount": 0,
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
+      "errorCount": 1,
       "lastError": null,
       "jobsReturned": 37,
-      "jobsAfterFilters": 14,
+      "jobsAfterFilters": 15,
       "consecutiveLowYield": 0,
       "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:24:05.128Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 7,
+        "staleOver60d": 15,
+        "seniorOrIneligible": 10,
+        "freshEntryLevel": 5
+      }
     },
     {
       "sourceName": "CloudSEK",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 17,
-      "jobsAfterFilters": 5,
+      "jobsAfterFilters": 6,
       "consecutiveLowYield": 0,
       "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:24:06.097Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 1,
+        "staleOver60d": 10,
+        "seniorOrIneligible": 2,
+        "freshEntryLevel": 4
+      }
     },
     {
       "sourceName": "CodeRabbit",
       "atsType": "ashby",
-      "lastAttempt": "2026-12-07T12:30:07.308Z",
-      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "lastAttempt": "2026-12-07T14:23:55.785Z",
+      "lastSuccessfulFetch": "2026-12-07T14:23:55.785Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 61,
-      "jobsAfterFilters": 2,
-      "consecutiveLowYield": 1,
+      "jobsAfterFilters": 5,
+      "consecutiveLowYield": 0,
       "status": "healthy",
-      "sourceCategory": "employer_ats"
+      "sourceCategory": "employer_ats",
+      "requestedAt": "2026-12-07T14:24:07.209Z",
+      "filterReasons": {
+        "nonRelevantLocationOrRole": 54,
+        "staleOver60d": 2,
+        "seniorOrIneligible": 5,
+        "freshEntryLevel": 0
+      }
     }
   ]
 }
