@@ -972,3 +972,129 @@ Do not mark this repair complete merely because the CI workflow is green. The **
 ### 16.7 Priority
 
 This is **P0 — fix before all source expansion and Jobs UI work**. Until this scheduled workflow works, the live feed can become stale even though the app itself loads correctly.
+
+
+---
+
+## 17. P0 — Repair the failing GitHub Actions feed workflow
+
+**Evidence from the supplied screenshots and current repository files:**
+
+- GitHub Actions run **Fetch Verified ATS Jobs #5** failed in the single `fetch` job.
+- The job ended with `Process completed with exit code 1` after approximately 8 seconds.
+- The workflow file `.github/workflows/fetch-jobs.yml` checks out the repository and configures Node, then immediately runs `node scripts/fetch-jobs.mjs`.
+- The workflow currently has **no `npm ci` or `npm install` step**.
+- The repository has a `package-lock.json` and `package.json`, so its dependencies are expected to be installed reproducibly with `npm ci`.
+- The warning about Node.js 20 deprecation is a separate runtime-maintenance warning. It should be addressed, but it is not by itself proof of the process exit cause.
+
+The screenshot does not expose the expanded failing-step log, so the exact thrown exception is not visible. The missing dependency-install step is a concrete workflow defect and the first repair to make. Do not claim the precise runtime exception is confirmed until the next run's log verifies it.
+
+### 17.1 Exact file to change
+
+**File:** `.github/workflows/fetch-jobs.yml`
+
+Current order:
+1. Checkout repository.
+2. Setup Node.js 20 with npm cache.
+3. Run `node scripts/fetch-jobs.mjs`.
+4. Commit feed files.
+
+Required order:
+1. Checkout repository.
+2. Setup Node.js 24 with npm cache.
+3. Install exact locked dependencies using `npm ci`.
+4. Run the existing fetch script.
+5. Commit feed files exactly as currently done.
+
+Use this workflow structure (retain the existing cron schedule and manual dispatch triggers):
+
+```yaml
+name: Fetch Verified ATS Jobs
+
+on:
+  schedule:
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Fetch verified ATS feeds
+        run: node scripts/fetch-jobs.mjs
+
+      - name: Commit updated feed datasets if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/data/jobs_feed.json public/data/source_health.json public/data/failed_fetches.json data/jobs.feed.json data/source-health.json data/failed-fetches.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(feeds): refresh verified ATS job feeds"
+            git push
+          else
+            echo "No feed changes to commit."
+          fi
+```
+
+Do not add `npm install`; use `npm ci` so the workflow installs exactly what is recorded in the committed lockfile. Do not remove the npm cache.
+
+### 17.2 Why Node 24
+
+The screenshot explicitly shows GitHub's warning that Node.js 20 is deprecated and JavaScript actions targeting Node 20 are being forced to Node 24. Update the workflow's setup-node runtime to Node 24 to align the job runtime with the current Actions runtime and avoid relying on deprecated Node 20 behaviour.
+
+Do not upgrade every GitHub Action major version just to silence the warning. Keep `actions/checkout@v4` and `actions/setup-node@v4` unless their official compatibility documentation or a subsequent Actions error requires a version change.
+
+### 17.3 Do not alter the fetcher to hide the failure
+
+**File:** `scripts/fetch-jobs.mjs`
+
+For this CI repair, do not rewrite:
+- The ATS provider loop.
+- The source registry contract.
+- Provider endpoints or response normalisation.
+- Existing filtering, canonical deduplication or previous-feed retention.
+- Output JSON schemas or the six committed feed paths.
+
+Do not catch a missing-module error and continue with an empty feed. Do not write empty output files if dependency installation or module loading fails. The existing last-good feed must remain intact when the script cannot start.
+
+### 17.4 Verify the actual root cause from the next run
+
+After committing the workflow change:
+
+1. Open **Actions → Fetch Verified ATS Jobs → latest run → fetch → Fetch verified ATS feeds**.
+2. If the run still fails, expand the failing step and read the first Node.js exception above `Process completed with exit code 1`.
+3. Fix that specific exception; do not guess based on the Node deprecation warning.
+4. Confirm the `npm ci` step succeeds before diagnosing the fetcher.
+5. Confirm the fetch step reaches its final summary line and writes all six expected feed files.
+6. Confirm the commit step either commits changed feed snapshots or prints `No feed changes to commit.`.
+
+### 17.5 CI acceptance criteria
+
+The workflow repair is complete only when:
+- Node setup uses Node 24.
+- `npm ci` succeeds from a clean GitHub Actions checkout.
+- `node scripts/fetch-jobs.mjs` exits with code 0.
+- The feed, source-health and failed-fetch JSON files are written to both existing `data/` and `public/data/` locations.
+- Existing feed records are retained when individual ATS sources fail.
+- The Git commit step works with `contents: write`.
+- A manual workflow-dispatch run completes green.
+- A subsequent scheduled run uses the same successful workflow.
+
+**Priority:** P0. Fix this before adding new providers or expanding Reddit/social discovery. A broken scheduled fetch makes every later Jobs Finder improvement less useful because the underlying feed will become stale.
