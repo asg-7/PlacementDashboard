@@ -923,6 +923,10 @@ export function createUserPreferences(input = {}) {
       : null,
     socialSearches: Array.isArray(input.socialSearches)
       ? input.socialSearches.map((s) => ({ ...s }))
+      : null,
+    applicationsViewMode: input.applicationsViewMode || null,
+    applicationsColumns: Array.isArray(input.applicationsColumns)
+      ? [...input.applicationsColumns]
       : null
   };
 }

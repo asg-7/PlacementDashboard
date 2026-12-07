@@ -61,16 +61,19 @@ test.describe('Unit 07 Applications, Assessments, Interviews & Offers', () => {
 
     // Expand Process drawer
     await row.getByRole('button', { name: /Process/ }).click();
-    await row.locator('input[name="platform"]').fill('HackerRank');
-    await row.locator('input[name="topics"]').fill('SQL, Python');
-    await row.getByRole('button', { name: '+ Log Assessment' }).click();
-    await expect(row.getByText('HackerRank')).toBeVisible();
+    const drawer = page.getByTestId('app-details-drawer');
+    await expect(drawer).toBeVisible();
+    await drawer.locator('input[name="platform"]').fill('HackerRank');
+    await drawer.locator('input[name="topics"]').fill('SQL, Python');
+    await drawer.getByRole('button', { name: '+ Log Assessment' }).click();
+    await expect(drawer.getByText('HackerRank')).toBeVisible();
 
     // Switch to Interviews tab and log Interview
-    await row.getByRole('button', { name: /Interviews/ }).click();
-    await row.locator('input[name="selfAssessment"]').fill('Clear SQL joins explanation');
-    await row.getByRole('button', { name: '+ Log Interview' }).click();
-    await expect(row.getByText('Clear SQL joins explanation')).toBeVisible();
+    await drawer.getByRole('button', { name: /Interviews/ }).click();
+    await drawer.locator('input[name="selfAssessment"]').fill('Clear SQL joins explanation');
+    await drawer.getByRole('button', { name: '+ Log Interview' }).click();
+    await expect(drawer.getByText('Clear SQL joins explanation')).toBeVisible();
+    await page.getByTestId('app-details-drawer-close').click();
 
     // Transition to Offer and save compensation components
     await row.getByLabel('Status for FinTech Bengaluru Associate Data Engineer').selectOption('Offer');
