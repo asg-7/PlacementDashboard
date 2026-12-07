@@ -10,6 +10,7 @@ const PORTAL_HOST_PROVIDER = [
   ['instahyre.com', 'instahyre'],
   ['wellfound.com', 'wellfound'],
   ['angel.co', 'wellfound'],
+  ['startuparena.gg', 'startuparena'],
   ['hirist.tech', 'hirist'],
   ['hirist.com', 'hirist'],
   ['glassdoor.', 'glassdoor'],

@@ -1,6 +1,8 @@
 import companiesSeed from '../../data/companies.seed.json';
 import hackathonsSeed from '../../data/hackathons.seed.json';
 import seedLinks from '../../data/seed-links.json';
+import { DEFAULT_X_SAVED_SEARCHES } from '../integrations/sources/discoverAllSources.js';
+import { DEFAULT_REDDIT_COMMUNITIES } from '../integrations/sources/reddit.js';
 import { classifyJobEligibility } from '../domain/jobClassifier.js';
 import { classifyLocationPriority } from '../domain/jobParser.js';
 import { mergeFeedSnapshotIntoState } from '../domain/jobRefresh.js';
@@ -152,7 +154,10 @@ export function createInitialState(nowIso = new Date().toISOString()) {
     weeklyTargets: { ...defaultWeeklyTargets },
     userPreferences: createUserPreferences({
       weeklyTargets: defaultWeeklyTargets,
-      lastBackupAt: null
+      lastBackupAt: null,
+      includeRedditInScan: true,
+      enabledRedditCommunities: DEFAULT_REDDIT_COMMUNITIES.map((c) => ({ ...c })),
+      socialSearches: DEFAULT_X_SAVED_SEARCHES.map((s) => ({ ...s }))
     }),
     checkpoints: DEFAULT_CHECKPOINTS.map((c) => ({ ...c })),
     companies: companiesSeed.map((c, idx) => createCompany({ id: `seed-co-${idx + 1}`, ...c }, idx)),

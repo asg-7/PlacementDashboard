@@ -15,13 +15,13 @@
 | **Freshness** | 15 | `<= 24h` = 15; `<= 48h` = 13; `2–3d` = 10; `4–7d` = 7; `8–14d` = 4 | `> 14d` or missing timestamp = **0** |
 | **Verified Skill Overlap** | 10 | `min(10, matches * 3)` (4+ matches = 10) against **explicitly confirmed** `settings.verifiedSkills` | Missing `verifiedSkills` or empty `job.skills` = **0** |
 | **Compensation Signal** | 5 | Disclosed `>= minCompensationLpa` = 5; Disclosed numeric/stipend = 3; Disclosed `< target` = 2 | `undisclosed`, `unknown`, or `conflicting` = **0** |
-| **Source Quality** | 5 | Verified public ATS (`api_fed`/`auto_verified`) = 5; Verified URL (`manually_confirmed`/`link_checked`) = 3 | `unverified` = **0** |
+| **Source Quality** | 5 | Verified public ATS (`api_fed`/`auto_verified`) = 5; Verified URL (`manually_confirmed`/`link_checked`) = 3 | `unverified` or unverified social leads = **0** (HTTP 200 on Reddit/social ≠ verified vacancy) |
 
 ---
 
 ## 2. Exclusions & Deterministic Tie-Breakers
 
-- **Hard Exclusions:** `senior`, `not_eligible`, `likely_ineligible`, `Closed`, `Expired`, `merged_duplicate`, and already-applied jobs (`Applied` / `OA` / `Interview` / `Offer` / `Accepted` / `Rejected` / `Withdrawn`).
+- **Hard Exclusions:** `senior`, `not_eligible`, `likely_ineligible`, `Closed`, `Expired`, `merged_duplicate`, unverified/unreviewed/referral/discussion social leads (kept in the separate Social Leads queue until verified), and already-applied jobs (`Applied` / `OA` / `Interview` / `Offer` / `Accepted` / `Rejected` / `Withdrawn`).
 - **Shortfall Rule:** If fewer than 10 jobs qualify, show only real qualifying records and display exact exclusion counts. Never pad with fake jobs.
 - **Deterministic Tie-Break Order:**
   1. `totalScore` (descending)

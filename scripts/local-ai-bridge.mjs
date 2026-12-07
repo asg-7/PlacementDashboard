@@ -384,6 +384,7 @@ export function createBridgeServer({
           includeAts: body?.includeAts !== false,
           includeYc: body?.includeYc !== false,
           includeReddit: Boolean(body?.includeReddit),
+          subreddits: Array.isArray(body?.subreddits) ? body.subreddits : undefined,
           fetchImpl
         });
         writePrivateJsonSafe(PRIVATE_SCAN_PATH, scanRes);

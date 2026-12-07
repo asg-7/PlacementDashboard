@@ -220,12 +220,31 @@ function scoreCompensation(job, settings = {}) {
   return { points: 3, reason: `Disclosed compensation (${rangeText})` };
 }
 
+const SOCIAL_PROVIDERS = new Set(['reddit', 'x_twitter', 'dailyfreshjobs']);
+
+export function isSocialLeadJob(job = {}) {
+  const sources = Array.isArray(job.sources) ? job.sources : [];
+  const hasVerifiedAtsSource = sources.some(
+    (s) => s.sourceClass === 'employer_ats' || s.sourceType === 'ats_public' || s.sourceType === 'api_fed'
+  );
+  if (hasVerifiedAtsSource || job.sourceType === 'api_fed' || job.sourceType === 'ats_public') {
+    return false;
+  }
+  if (job.leadKind) return true;
+  if (SOCIAL_PROVIDERS.has(String(job.provider || '').toLowerCase())) return true;
+  return sources.some((s) => SOCIAL_PROVIDERS.has(String(s.provider || '').toLowerCase()));
+}
+
 function scoreSourceQuality(job) {
-  if (job.sourceType === 'api_fed' || job.verificationLevel === 'auto_verified') {
+  const socialLead = isSocialLeadJob(job);
+  if (!socialLead && (job.sourceType === 'api_fed' || job.verificationLevel === 'auto_verified')) {
     return { points: 5, reason: 'Verified public ATS/company feed' };
   }
   if (job.verificationLevel === 'manually_confirmed' || job.verificationLevel === 'link_checked') {
     return { points: 3, reason: `Verified job URL (${job.verificationLevel})` };
+  }
+  if (socialLead) {
+    return { points: 0, reason: 'Unverified social lead (fetch != employer verification)' };
   }
   return { points: 0, reason: 'Unverified manual entry' };
 }
@@ -269,12 +288,21 @@ export function scoreJobForShortlist(job, context = {}) {
 
   const isClosedOrExpired = job.activeStatus === 'Closed' || job.activeStatus === 'Expired';
   const isDuplicateCollapsed = job.duplicateReviewStatus === 'merged_duplicate';
+  const socialLead = isSocialLeadJob(job);
+  const isUnverifiedSocialLead =
+    socialLead &&
+    (job.leadKind === 'discussion' ||
+      job.leadKind === 'referral' ||
+      job.employerIdentityStatus === 'unconfirmed' ||
+      job.leadReviewStatus === 'needs_review' ||
+      (job.verificationLevel !== 'manually_confirmed' && job.verificationLevel !== 'link_checked'));
 
   const eligibleForTop10 =
     !appState.applied &&
     !isExcludedEligibility &&
     !isClosedOrExpired &&
-    !isDuplicateCollapsed;
+    !isDuplicateCollapsed &&
+    !isUnverifiedSocialLead;
 
   return {
     canonicalJobId: deriveCanonicalJobId(job),
@@ -308,7 +336,8 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
     applied: 0,
     seniorOrIneligible: 0,
     closedOrExpired: 0,
-    duplicateCollapsed: 0
+    duplicateCollapsed: 0,
+    socialLeadUnverified: 0
   };
 
   const candidates = [];
@@ -325,7 +354,15 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
       if (scored.appState.applied) exclusionCounts.applied += 1;
       else if (job.activeStatus === 'Closed' || job.activeStatus === 'Expired') exclusionCounts.closedOrExpired += 1;
       else if (job.duplicateReviewStatus === 'merged_duplicate') exclusionCounts.duplicateCollapsed += 1;
-      else exclusionCounts.seniorOrIneligible += 1;
+      else if (
+        job.eligibilityResult === 'senior' ||
+        job.eligibilityResult === 'not_eligible' ||
+        job.eligibilityResult === 'likely_ineligible'
+      ) {
+        exclusionCounts.seniorOrIneligible += 1;
+      } else {
+        exclusionCounts.socialLeadUnverified += 1;
+      }
       continue;
     }
 
@@ -351,7 +388,11 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
 
   let shortfallExplanation = '';
   if (top10.length < 10) {
-    shortfallExplanation = `Showing ${top10.length} qualifying job(s) out of ${jobs.length} tracked (excluded ${exclusionCounts.seniorOrIneligible} senior/ineligible, ${exclusionCounts.applied} already applied, ${exclusionCounts.closedOrExpired} closed/expired).`;
+    const socialNote =
+      exclusionCounts.socialLeadUnverified > 0
+        ? `, ${exclusionCounts.socialLeadUnverified} unverified social lead(s)`
+        : '';
+    shortfallExplanation = `Showing ${top10.length} qualifying job(s) out of ${jobs.length} tracked (excluded ${exclusionCounts.seniorOrIneligible} senior/ineligible, ${exclusionCounts.applied} already applied, ${exclusionCounts.closedOrExpired} closed/expired${socialNote}).`;
   }
 
   return {
@@ -361,4 +402,17 @@ export function buildTop10JobsToday(jobs = [], context = {}) {
     exclusionCounts,
     shortfallExplanation
   };
+}
+
+/**
+ * Returns social leads that need review or belong in a separate Social Leads queue
+ * rather than verified Top 10 application recommendations.
+ */
+export function buildSocialLeadsQueue(jobs = []) {
+  return (jobs || []).filter((job) => {
+    if (!isSocialLeadJob(job)) return false;
+    if (job.activeStatus === 'Closed' || job.activeStatus === 'Expired') return false;
+    if (job.leadKind === 'discussion') return false;
+    return true;
+  });
 }

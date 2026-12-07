@@ -8,8 +8,18 @@ export const JOB_SOURCE_OWNED_FIELDS = [
   'title',
   'officialApplicationUrl',
   'canonicalJobUrl',
+  'sourceUrl',
   'sourceType',
   'sourceIdentifier',
+  'leadKind',
+  'sourceAuthor',
+  'sourceAccount',
+  'sourcePostId',
+  'sourcePostedAt',
+  'employerIdentityStatus',
+  'leadReviewStatus',
+  'experienceBand',
+  'experienceEvidence',
   'location',
   'workMode',
   'employmentType',
@@ -112,11 +122,16 @@ export function inferJobProvider(input = {}) {
   const url = String(input.sourceUrl || input.officialApplicationUrl || input.canonicalJobUrl || '').toLowerCase();
   if (url.includes('linkedin.com')) return 'linkedin';
   if (url.includes('naukri.com')) return 'naukri';
+  if (url.includes('wellfound.com') || url.includes('angel.co')) return 'wellfound';
+  if (url.includes('instahyre.com')) return 'instahyre';
+  if (url.includes('startuparena.gg')) return 'startuparena';
+  if (url.includes('hirist.tech') || url.includes('hirist.com')) return 'hirist';
   if (url.includes('glassdoor.')) return 'glassdoor';
   if (url.includes('internshala.com')) return 'internshala';
   if (url.includes('unstop.com')) return 'unstop';
   if (url.includes('indeed.')) return 'indeed';
   if (url.includes('reddit.com')) return 'reddit';
+  if (url.includes('x.com/') || url.includes('twitter.com/')) return 'x_twitter';
   if (url.includes('greenhouse.io')) return 'greenhouse';
   if (url.includes('lever.co')) return 'lever';
   if (url.includes('ashbyhq.com')) return 'ashby';
@@ -124,6 +139,12 @@ export function inferJobProvider(input = {}) {
   const srcId = String(input.sourceIdentifier || input.source || '').toLowerCase();
   if (srcId.includes('linkedin')) return 'linkedin';
   if (srcId.includes('naukri')) return 'naukri';
+  if (srcId.includes('wellfound')) return 'wellfound';
+  if (srcId.includes('instahyre')) return 'instahyre';
+  if (srcId.includes('startuparena')) return 'startuparena';
+  if (srcId.includes('hirist')) return 'hirist';
+  if (srcId.includes('dailyfreshjobs')) return 'dailyfreshjobs';
+  if (srcId.includes('x_twitter') || srcId.includes('x / twitter') || srcId.includes('twitter')) return 'x_twitter';
   if (srcId.includes('glassdoor')) return 'glassdoor';
   if (srcId.includes('internshala')) return 'internshala';
   if (srcId.includes('unstop')) return 'unstop';
@@ -224,7 +245,21 @@ export function createJobSource(input = {}) {
     input.sourceClass ||
     (sourceType === 'ats_public' || ['greenhouse', 'lever', 'ashby', 'smartrecruiters'].includes(provider)
       ? 'employer_ats'
-      : ['linkedin', 'naukri', 'glassdoor', 'internshala', 'unstop', 'indeed', 'reddit'].includes(provider)
+      : [
+            'linkedin',
+            'naukri',
+            'wellfound',
+            'instahyre',
+            'startuparena',
+            'hirist',
+            'glassdoor',
+            'internshala',
+            'unstop',
+            'indeed',
+            'reddit',
+            'x_twitter',
+            'dailyfreshjobs'
+          ].includes(provider)
         ? 'third_party'
         : 'user_provided');
   const seed = `${canonicalJobId}|${provider}|${sourceType}|${externalJobId || requisitionId || sourceUrl}`;
@@ -241,6 +276,9 @@ export function createJobSource(input = {}) {
     requisitionId,
     sourceListingId: input.sourceListingId || externalJobId || requisitionId || '',
     sourceUrl,
+    sourceAuthor: input.sourceAuthor || '',
+    sourceAccount: input.sourceAccount || '',
+    sourcePostId: input.sourcePostId || externalJobId || '',
     discoveredAt: input.discoveredAt || new Date().toISOString(),
     sourcePostedAt: input.sourcePostedAt || null,
     lastCheckedAt: input.lastCheckedAt || new Date().toISOString(),
@@ -269,6 +307,9 @@ export function createJob(input = {}) {
             externalJobId: input.externalJobId || input.sourceIdentifier || '',
             requisitionId: input.requisitionId || '',
             sourceUrl: input.sourceUrl || input.officialApplicationUrl || input.canonicalJobUrl || '',
+            sourceAuthor: input.sourceAuthor || '',
+            sourceAccount: input.sourceAccount || '',
+            sourcePostId: input.sourcePostId || input.externalJobId || '',
             discoveredAt: input.discoveredDate || input.firstSeen || nowIso,
             sourcePostedAt: input.postingDate || input.sourcePostedAt || null,
             lastCheckedAt: input.lastChecked || nowIso,
@@ -277,15 +318,32 @@ export function createJob(input = {}) {
           })
         ];
 
+  const hasExplicitApplyUrl = input.officialApplicationUrl !== undefined;
+  const resolvedApplyUrl = hasExplicitApplyUrl
+    ? String(input.officialApplicationUrl || '')
+    : input.canonicalJobUrl || '';
+  const resolvedSourceUrl = input.sourceUrl || input.canonicalJobUrl || resolvedApplyUrl || '';
+
   return {
     id: input.id || canonicalId,
     canonical_job_id: canonicalId,
     company: String(input.company || '').trim(),
     title: String(input.title || '').trim(),
-    officialApplicationUrl: input.officialApplicationUrl || input.canonicalJobUrl || '',
-    canonicalJobUrl: input.canonicalJobUrl || input.officialApplicationUrl || '',
+    officialApplicationUrl: resolvedApplyUrl,
+    canonicalJobUrl: input.canonicalJobUrl || resolvedApplyUrl || resolvedSourceUrl,
+    sourceUrl: resolvedSourceUrl,
     sourceType: input.sourceType || 'manual_only',
     sourceIdentifier: input.sourceIdentifier || 'Manual Capture',
+    externalJobId: input.externalJobId || '',
+    leadKind: input.leadKind || null,
+    sourceAuthor: input.sourceAuthor || '',
+    sourceAccount: input.sourceAccount || '',
+    sourcePostId: input.sourcePostId || input.externalJobId || '',
+    sourcePostedAt: input.sourcePostedAt || null,
+    employerIdentityStatus: input.employerIdentityStatus || null,
+    leadReviewStatus: input.leadReviewStatus || null,
+    experienceBand: input.experienceBand || null,
+    experienceEvidence: input.experienceEvidence || '',
     sources: defaultSource,
     location: input.location ?? 'unknown',
     workMode: input.workMode || 'unknown',
@@ -858,7 +916,14 @@ export function createUserPreferences(input = {}) {
     freshnessWindowHours: Number(input.freshnessWindowHours) || 48,
     lastBackupAt: input.lastBackupAt ?? null,
     backupReminderHours: Number(input.backupReminderHours) || 48,
-    backupReminderMutationThreshold: Number(input.backupReminderMutationThreshold) || 10
+    backupReminderMutationThreshold: Number(input.backupReminderMutationThreshold) || 10,
+    includeRedditInScan: input.includeRedditInScan !== undefined ? Boolean(input.includeRedditInScan) : true,
+    enabledRedditCommunities: Array.isArray(input.enabledRedditCommunities)
+      ? input.enabledRedditCommunities.map((c) => ({ ...c }))
+      : null,
+    socialSearches: Array.isArray(input.socialSearches)
+      ? input.socialSearches.map((s) => ({ ...s }))
+      : null
   };
 }
 

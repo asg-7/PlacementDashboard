@@ -1,77 +1,109 @@
 {
-  "updatedAt": "2026-12-04T19:59:23.488Z",
+  "updatedAt": "2026-12-07T12:30:07.308Z",
   "sources": [
     {
       "sourceName": "Freshworks",
       "atsType": "smartrecruiters",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 50,
-      "jobsAfterFilters": 2,
-      "consecutiveLowYield": 4,
-      "status": "low_yield"
+      "jobsReturned": 110,
+      "jobsAfterFilters": 8,
+      "consecutiveLowYield": 0,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     },
     {
       "sourceName": "Razorpay",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 16,
-      "jobsAfterFilters": 12,
-      "consecutiveLowYield": 0,
-      "status": "healthy"
+      "jobsReturned": 14,
+      "jobsAfterFilters": 1,
+      "consecutiveLowYield": 1,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     },
     {
       "sourceName": "Groww",
       "atsType": "greenhouse",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
       "errorCount": 0,
       "lastError": null,
-      "jobsReturned": 9,
+      "jobsReturned": 8,
       "jobsAfterFilters": 2,
-      "consecutiveLowYield": 4,
-      "status": "low_yield"
+      "consecutiveLowYield": 2,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     },
     {
       "sourceName": "CRED",
       "atsType": "lever",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 11,
-      "jobsAfterFilters": 2,
-      "consecutiveLowYield": 4,
-      "status": "low_yield"
+      "jobsAfterFilters": 1,
+      "consecutiveLowYield": 2,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     },
     {
       "sourceName": "Meesho",
       "atsType": "lever",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
-      "errorCount": 1,
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "errorCount": 0,
       "lastError": null,
       "jobsReturned": 60,
-      "jobsAfterFilters": 33,
+      "jobsAfterFilters": 12,
       "consecutiveLowYield": 0,
-      "status": "healthy"
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     },
     {
       "sourceName": "Zeta",
       "atsType": "lever",
-      "lastAttempt": "2026-12-04T19:59:23.488Z",
-      "lastSuccessfulFetch": "2026-12-04T19:59:23.488Z",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
       "errorCount": 0,
       "lastError": null,
       "jobsReturned": 37,
-      "jobsAfterFilters": 29,
+      "jobsAfterFilters": 14,
       "consecutiveLowYield": 0,
-      "status": "healthy"
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
+    },
+    {
+      "sourceName": "CloudSEK",
+      "atsType": "greenhouse",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 17,
+      "jobsAfterFilters": 5,
+      "consecutiveLowYield": 0,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
+    },
+    {
+      "sourceName": "CodeRabbit",
+      "atsType": "ashby",
+      "lastAttempt": "2026-12-07T12:30:07.308Z",
+      "lastSuccessfulFetch": "2026-12-07T12:30:07.308Z",
+      "errorCount": 0,
+      "lastError": null,
+      "jobsReturned": 61,
+      "jobsAfterFilters": 2,
+      "consecutiveLowYield": 1,
+      "status": "healthy",
+      "sourceCategory": "employer_ats"
     }
   ]
 }

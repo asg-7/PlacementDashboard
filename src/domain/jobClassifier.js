@@ -264,3 +264,101 @@ export function classifyJobEligibility(jobInput = {}, settings = {}) {
     excludeFromRecommended: false
   };
 }
+
+export const EXPERIENCE_BAND_LABELS = {
+  fresher: 'Fresher / 0 years',
+  '0_1': '0–1 years',
+  '0_2': '0–2 years',
+  '1_2': '1–2 years',
+  '3_plus': '3+ years',
+  unknown: 'Unknown'
+};
+
+/**
+ * Normalises experience requirements into consistent bands with exact evidence.
+ * Does NOT treat "Entry Level" as proof of 0 years, and does NOT treat missing wording as fresher.
+ */
+export function classifyExperienceBand(jobInput = {}) {
+  const requiredExp = String(jobInput.requiredExperience || '').trim();
+  const gradWording = String(jobInput.graduationEligibilityWording || '').trim();
+  const title = String(jobInput.title || '').trim();
+  const description = String(jobInput.description || jobInput.jobDescription || '').trim();
+  const orderedSources = [requiredExp, title, gradWording, description].filter(Boolean);
+  const combined = orderedSources.join('\n');
+
+  if (!combined) {
+    return { band: 'unknown', label: EXPERIENCE_BAND_LABELS.unknown, evidence: '' };
+  }
+
+  // 1. 3+ years or senior title
+  const seniorTitleMatch = title.match(SENIOR_TITLE_RE);
+  if (seniorTitleMatch) {
+    return { band: '3_plus', label: EXPERIENCE_BAND_LABELS['3_plus'], evidence: seniorTitleMatch[0] };
+  }
+
+  for (const src of orderedSources) {
+    const rangeMatch = src.match(/\b(\d{1,2})\s*[-–—to]+\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/i);
+    if (rangeMatch) {
+      const min = Number(rangeMatch[1]);
+      const max = Number(rangeMatch[2]);
+      if (min >= 3 || max >= 4) {
+        return { band: '3_plus', label: EXPERIENCE_BAND_LABELS['3_plus'], evidence: rangeMatch[0].trim() };
+      }
+      if (min === 0 && max <= 1) {
+        return { band: '0_1', label: EXPERIENCE_BAND_LABELS['0_1'], evidence: rangeMatch[0].trim() };
+      }
+      if (min === 0 && max <= 2) {
+        return { band: '0_2', label: EXPERIENCE_BAND_LABELS['0_2'], evidence: rangeMatch[0].trim() };
+      }
+      if (min >= 1 && max <= 3) {
+        return { band: '1_2', label: EXPERIENCE_BAND_LABELS['1_2'], evidence: rangeMatch[0].trim() };
+      }
+    }
+
+    const plusMatch = src.match(/\b(\d{1,2})\s*\+\s*(?:years?|yrs?)\b/i) || src.match(/\bminimum(?:\s+of)?\s+(\d{1,2})\s*(?:years?|yrs?)\b/i);
+    if (plusMatch) {
+      const yrs = Number(plusMatch[1]);
+      if (yrs >= 3) {
+        return { band: '3_plus', label: EXPERIENCE_BAND_LABELS['3_plus'], evidence: plusMatch[0].trim() };
+      }
+      if (yrs >= 1) {
+        return { band: '1_2', label: EXPERIENCE_BAND_LABELS['1_2'], evidence: plusMatch[0].trim() };
+      }
+    }
+
+    const upToMatch = src.match(/\b(?:up\s+to|less\s+than|max(?:imum)?|under)\s+(\d{1,2})\s*(?:years?|yrs?)\b/i);
+    if (upToMatch) {
+      const max = Number(upToMatch[1]);
+      if (max <= 1) {
+        return { band: '0_1', label: EXPERIENCE_BAND_LABELS['0_1'], evidence: upToMatch[0].trim() };
+      }
+      if (max <= 2) {
+        return { band: '0_2', label: EXPERIENCE_BAND_LABELS['0_2'], evidence: upToMatch[0].trim() };
+      }
+    }
+
+    const exactYearsMatch = src.match(/\b(\d{1,2})\s*(?:years?|yrs?)(?:\s+of)?\s+(?:experience|exp)\b/i);
+    if (exactYearsMatch) {
+      const yrs = Number(exactYearsMatch[1]);
+      if (yrs === 0) {
+        return { band: 'fresher', label: EXPERIENCE_BAND_LABELS.fresher, evidence: exactYearsMatch[0].trim() };
+      }
+      if (yrs >= 3) {
+        return { band: '3_plus', label: EXPERIENCE_BAND_LABELS['3_plus'], evidence: exactYearsMatch[0].trim() };
+      }
+      return { band: '1_2', label: EXPERIENCE_BAND_LABELS['1_2'], evidence: exactYearsMatch[0].trim() };
+    }
+  }
+
+  // 2. Explicit fresher / 0-years / 2027 batch wording (never treat "Entry Level" alone as 0 years)
+  for (const src of orderedSources) {
+    const fresherMatch = src.match(
+      /\b(?:0\s*years?|no\s+(?:prior\s+)?experience(?:\s+required)?|freshers?|fresh\s+graduates?|new\s+grad(?:uate)?s?|campus\s+hire|2027\s+batch|2027\s+graduates?|batch\s+of\s+2027|final[-\s]+year\s+students?)\b/i
+    );
+    if (fresherMatch) {
+      return { band: 'fresher', label: EXPERIENCE_BAND_LABELS.fresher, evidence: fresherMatch[0].trim() };
+    }
+  }
+
+  return { band: 'unknown', label: EXPERIENCE_BAND_LABELS.unknown, evidence: '' };
+}

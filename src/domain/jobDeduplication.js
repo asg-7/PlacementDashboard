@@ -92,7 +92,15 @@ function getExternalIdKey(job = {}) {
   return provider ? `${provider}:${str}` : str;
 }
 
+function isGenericOrUnconfirmedCompany(job = {}) {
+  if (job.employerIdentityStatus === 'unconfirmed') return true;
+  const company = String(job.company || '').trim().toLowerCase();
+  if (!company) return true;
+  return /^(company not identified|reddit lead|unknown|undisclosed|unidentified|confirm company)/i.test(company);
+}
+
 function getCompanyRoleLocationKey(job = {}) {
+  if (isGenericOrUnconfirmedCompany(job)) return '';
   const company = String(job.company || '').trim().toLowerCase();
   const title = String(job.title || '').trim().toLowerCase();
   const location = String(job.location || '').trim().toLowerCase();
@@ -132,7 +140,17 @@ export function pickPreferredApplyUrl(existingJob = {}, incomingJob = {}, source
   if (existingJob.sourceType === 'ats_public' && existingJob.officialApplicationUrl) {
     return existingJob.officialApplicationUrl;
   }
-  return existingJob.officialApplicationUrl || incomingJob.officialApplicationUrl || existingJob.canonicalJobUrl || incomingJob.canonicalJobUrl || '';
+  if (existingJob.officialApplicationUrl || incomingJob.officialApplicationUrl) {
+    return existingJob.officialApplicationUrl || incomingJob.officialApplicationUrl;
+  }
+  const isSocialLead = Boolean(
+    existingJob.leadKind ||
+      incomingJob.leadKind ||
+      ['reddit', 'x_twitter', 'dailyfreshjobs'].includes(existingJob.provider) ||
+      ['reddit', 'x_twitter', 'dailyfreshjobs'].includes(incomingJob.provider)
+  );
+  if (isSocialLead) return '';
+  return existingJob.canonicalJobUrl || incomingJob.canonicalJobUrl || '';
 }
 
 /**
@@ -170,13 +188,14 @@ export function findDuplicateMatch(incomingJob, existingJobs = []) {
     if (found) return { match: found, tier: 4, tierName: 'company_role_location', uncertain: false };
   }
 
-  // Tier 5: Description similarity (same company required)
+  // Tier 5: Description similarity (same confirmed company required)
   const incCo = String(incomingJob.company || '').trim().toLowerCase();
   const incJd = incomingJob.jobDescription || readJobDescription(incomingJob);
-  if (incCo && incJd) {
+  if (incCo && incJd && !isGenericOrUnconfirmedCompany(incomingJob)) {
     let best = null;
     let bestScore = 0;
     for (const ex of existingJobs) {
+      if (isGenericOrUnconfirmedCompany(ex)) continue;
       if (String(ex.company || '').trim().toLowerCase() !== incCo) continue;
       const exJd = ex.jobDescription || readJobDescription(ex);
       const sim = computeDescriptionSimilarity(incJd, exJd);

@@ -543,6 +543,7 @@ export default function ApplicationsView({
           mutateState={mutateState}
           addToast={addToast}
           downloadTextFile={downloadTextFile}
+          onNavigate={onNavigate}
         />
       )}
 

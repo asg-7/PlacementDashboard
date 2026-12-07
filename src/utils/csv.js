@@ -274,6 +274,8 @@ export function serializeOutreachToCsv(contacts = []) {
     'Role',
     'LinkedIn URL',
     'Contact Type',
+    'Relationship Context',
+    'Linked Job ID',
     'Source',
     'Date Contacted',
     'Stage',
@@ -291,12 +293,14 @@ export function serializeOutreachToCsv(contacts = []) {
         c.role,
         c.linkedinUrl,
         c.contactType,
+        c.relationshipContext || '',
+        c.canonicalJobId || c.jobId || '',
         c.source,
         c.dateContacted,
         c.stage,
-        c.followUpDate,
+        c.followUpDate || c.nextFollowUpAt || '',
         c.response,
-        c.message,
+        c.message || c.messageDraft || '',
         c.notes
       ]
         .map(escapeCsvCell)
@@ -304,4 +308,131 @@ export function serializeOutreachToCsv(contacts = []) {
     );
   }
   return lines.join('\n');
+}
+
+export function normalizeLinkedInProfileUrl(rawUrl = '') {
+  const str = String(rawUrl || '').trim();
+  if (!str) return '';
+  try {
+    const parsed = new URL(str);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    return `https://${host}${pathname}`;
+  } catch {
+    return str.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+const LINKEDIN_HEADER_ALIASES = {
+  firstName: ['first name', 'firstname', 'first_name'],
+  lastName: ['last name', 'lastname', 'last_name'],
+  fullName: ['name', 'full name', 'fullname', 'contact name'],
+  company: ['company', 'company name', 'organization', 'employer'],
+  position: ['position', 'role', 'title', 'job title'],
+  profileUrl: ['url', 'profile url', 'linkedin url', 'linkedin', 'profile_url'],
+  connectedOn: ['connected on', 'connected_on', 'connected date', 'date connected'],
+  education: ['education', 'school', 'university', 'college', 'alumni']
+};
+
+export function findLinkedInHeaderRowIndex(matrix = []) {
+  if (!Array.isArray(matrix)) return 0;
+  for (let i = 0; i < Math.min(matrix.length, 6); i += 1) {
+    const rowLower = (matrix[i] || []).map((c) => String(c || '').toLowerCase().trim());
+    const hasNameCol =
+      rowLower.some((c) => LINKEDIN_HEADER_ALIASES.firstName.includes(c) || LINKEDIN_HEADER_ALIASES.fullName.includes(c));
+    const hasCompanyCol = rowLower.some((c) => LINKEDIN_HEADER_ALIASES.company.includes(c));
+    if (hasNameCol || hasCompanyCol) return i;
+  }
+  return 0;
+}
+
+export function inferLinkedInColumnMapping(headers = []) {
+  const mapping = {};
+  headers.forEach((h, idx) => {
+    const norm = String(h || '').toLowerCase().trim();
+    for (const [field, aliases] of Object.entries(LINKEDIN_HEADER_ALIASES)) {
+      if (mapping[field] === undefined && aliases.includes(norm)) {
+        mapping[field] = idx;
+      }
+    }
+  });
+  return mapping;
+}
+
+export function buildLinkedInContactsPreview(matrix = [], mapping = {}, existingContacts = [], headerRowIdx = 0) {
+  if (!Array.isArray(matrix) || matrix.length <= headerRowIdx + 1) {
+    return { rows: [], newCount: 0, duplicateCount: 0, reviewCount: 0, errorCount: 0 };
+  }
+
+  const existingUrlSet = new Set(
+    (existingContacts || [])
+      .map((c) => normalizeLinkedInProfileUrl(c.linkedinUrl))
+      .filter(Boolean)
+  );
+  const existingNameCoSet = new Set(
+    (existingContacts || [])
+      .map((c) => `${String(c.name || '').trim().toLowerCase()}::${String(c.company || '').trim().toLowerCase()}`)
+      .filter((k) => !k.startsWith('::') && !k.endsWith('::'))
+  );
+
+  const seenBatchUrls = new Set();
+  const seenBatchNameCo = new Set();
+  const dataRows = matrix.slice(headerRowIdx + 1);
+  const previewRows = [];
+
+  dataRows.forEach((cols, idx) => {
+    const get = (field) => {
+      const colIdx = mapping[field];
+      return colIdx !== undefined && colIdx !== '' && colIdx !== null ? String(cols[colIdx] || '').trim() : '';
+    };
+
+    const fullName = get('fullName') || [get('firstName'), get('lastName')].filter(Boolean).join(' ').trim();
+    const company = get('company');
+    const position = get('position');
+    const profileUrl = get('profileUrl');
+    const connectedOn = get('connectedOn');
+    const education = get('education');
+
+    const errors = [];
+    if (!fullName) errors.push('Missing name');
+    if (!company) errors.push('Missing company');
+
+    const normUrl = normalizeLinkedInProfileUrl(profileUrl);
+    const nameCoKey = `${fullName.toLowerCase()}::${company.toLowerCase()}`;
+
+    const duplicateByUrl = Boolean(normUrl && (existingUrlSet.has(normUrl) || seenBatchUrls.has(normUrl)));
+    const possibleNameCompanyMatch =
+      !duplicateByUrl &&
+      Boolean(fullName && company && (existingNameCoSet.has(nameCoKey) || seenBatchNameCo.has(nameCoKey)));
+
+    if (normUrl) seenBatchUrls.add(normUrl);
+    if (fullName && company) seenBatchNameCo.add(nameCoKey);
+
+    const record = {
+      name: fullName,
+      company,
+      role: position,
+      linkedinUrl: profileUrl,
+      connectedOn,
+      educationAffiliation: education
+    };
+
+    previewRows.push({
+      rowNumber: headerRowIdx + idx + 2,
+      record,
+      errors,
+      valid: errors.length === 0,
+      isDuplicate: duplicateByUrl,
+      isPossibleNameCompanyMatch: possibleNameCompanyMatch,
+      includeByDefault: errors.length === 0 && !duplicateByUrl && !possibleNameCompanyMatch
+    });
+  });
+
+  return {
+    rows: previewRows,
+    newCount: previewRows.filter((r) => r.valid && !r.isDuplicate && !r.isPossibleNameCompanyMatch).length,
+    duplicateCount: previewRows.filter((r) => r.isDuplicate).length,
+    reviewCount: previewRows.filter((r) => r.isPossibleNameCompanyMatch).length,
+    errorCount: previewRows.filter((r) => !r.valid).length
+  };
 }

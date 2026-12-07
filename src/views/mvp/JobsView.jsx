@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LoadingState, StateBanner } from '../../components/shared/StatePatterns';
 import SlideOverDrawer from '../../components/shared/SlideOverDrawer';
 import RolePrepPanel from '../../components/shared/RolePrepPanel';
@@ -11,17 +11,30 @@ import {
   DEFAULT_JOB_SEARCH_PROFILE,
   DEFAULT_VERIFIED_CV_SUMMARY,
   MATCH_CATEGORIES,
-  evaluateJobAgainstProfile
+  evaluateJobAgainstProfile,
+  parseAndNormalizeSalary
 } from '../../domain/jobIntelligence';
 import { mergeFeedSnapshotIntoState } from '../../domain/jobRefresh';
-import { discoverAllPermittedSources } from '../../integrations/sources/discoverAllSources';
+import { buildSocialLeadsQueue, getJobApplicationState, isSocialLeadJob } from '../../domain/jobScoring';
+import {
+  DEFAULT_X_SAVED_SEARCHES,
+  buildXSearchUrl,
+  discoverAllPermittedSources
+} from '../../integrations/sources/discoverAllSources';
 import { parseJobAlertEmailText } from '../../integrations/sources/emailAlerts';
+import { DEFAULT_REDDIT_COMMUNITIES } from '../../integrations/sources/reddit';
+import { parseRouteParamsFromHash } from '../../shell/routes';
 import {
   evaluateJobWithLocalAi,
   generateDraftsWithLocalAi,
   runLocalBridgeScan
 } from '../../services/localAiBridge';
-import { PRD_ELIGIBILITY_LABELS, classifyJobEligibility } from '../../domain/jobClassifier';
+import {
+  EXPERIENCE_BAND_LABELS,
+  PRD_ELIGIBILITY_LABELS,
+  classifyExperienceBand,
+  classifyJobEligibility
+} from '../../domain/jobClassifier';
 import {
   SALARY_CONFIDENCE_LABELS,
   classifyLocationPriority,
@@ -73,15 +86,41 @@ const PROVIDER_LABELS = {
   company_careers: 'Company Careers Page',
   linkedin: 'LinkedIn',
   naukri: 'Naukri',
+  wellfound: 'Wellfound',
+  instahyre: 'Instahyre',
+  startuparena: 'StartupArena.gg',
+  hirist: 'Hirist.tech',
   glassdoor: 'Glassdoor',
   internshala: 'Internshala',
   unstop: 'Unstop',
   indeed: 'Indeed',
   reddit: 'Reddit post',
+  x_twitter: 'X / Twitter',
+  dailyfreshjobs: 'DailyFreshJobs (Instagram)',
   referral: 'Referral',
   user_added: 'User-added',
   other: 'Other'
 };
+
+const SOCIAL_PROVIDERS = new Set(['reddit', 'x_twitter', 'dailyfreshjobs']);
+
+const LEAD_KIND_LABELS = {
+  job_post: 'Job post',
+  referral: 'Referral lead',
+  hiring_signal: 'Hiring signal',
+  discussion: 'Discussion',
+  unknown: 'Needs review'
+};
+
+function isSafeExternalUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(String(url).trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 function formatFoundOnLabel(src = {}) {
   const base = PROVIDER_LABELS[src.provider] || src.provider || 'User-added';
@@ -89,6 +128,33 @@ function formatFoundOnLabel(src = {}) {
     return `Reddit (${src.subreddit})`;
   }
   return base;
+}
+
+function jobMatchesSourceFilter(job, sourceFilter) {
+  if (sourceFilter === 'all') return true;
+  const sources = Array.isArray(job.sources) && job.sources.length > 0 ? job.sources : [];
+  const providers = new Set(
+    [
+      job.provider,
+      ...sources.map((s) => s.provider),
+      ...sources.map((s) => s.atsProvider)
+    ]
+      .filter(Boolean)
+      .map((p) => String(p).toLowerCase())
+  );
+
+  if (sourceFilter === 'ats') {
+    return (
+      job.sourceType === 'api_fed' ||
+      job.sourceType === 'ats_public' ||
+      sources.some((s) => s.sourceClass === 'employer_ats' || s.sourceType === 'ats_public' || s.sourceType === 'api_fed') ||
+      ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'company_careers'].some((p) => providers.has(p))
+    );
+  }
+  if (sourceFilter === 'manual') {
+    return providers.has('user_added') || providers.has('other') || providers.has('referral') || providers.size === 0;
+  }
+  return providers.has(sourceFilter);
 }
 
 export default function JobsView({
@@ -103,15 +169,24 @@ export default function JobsView({
   onRunLiveRefresh,
   onReevaluateJobs
 }) {
-  const [subTab, setSubTab] = useState('jobs'); // 'jobs' | 'health' | 'companies' | 'linkedin'
+  const [subTab, setSubTab] = useState('jobs'); // 'jobs' | 'top10' | 'health' | 'social' | 'companies'
   const [employmentFilter, setEmploymentFilter] = useState('full_time');
   const [search, setSearch] = useState('');
   const [laneFilter, setLaneFilter] = useState('all');
   const [eligibilityFilter, setEligibilityFilter] = useState('all');
   const [verificationFilter, setVerificationFilter] = useState('all');
   const [salaryFilter, setSalaryFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [workModeFilter, setWorkModeFilter] = useState('all');
+  const [experienceFilter, setExperienceFilter] = useState('all');
+  const [postingAgeFilter, setPostingAgeFilter] = useState('all');
+  const [activeStatusFilter, setActiveStatusFilter] = useState('all');
+  const [applicationStateFilter, setApplicationStateFilter] = useState('all');
+  const [minimumSalaryLpa, setMinimumSalaryLpa] = useState('');
+  const [includeUndisclosedSalary, setIncludeUndisclosedSalary] = useState(true);
   const [showIneligible, setShowIneligible] = useState(false);
   const [showClosedHistory, setShowClosedHistory] = useState(false);
+  const [showSocialLeadsDrawer, setShowSocialLeadsDrawer] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [intakePath, setIntakePath] = useState('manual'); // 'url' | 'paste' | 'manual'
   const [fetchingUrl, setFetchingUrl] = useState(false);
@@ -143,11 +218,39 @@ export default function JobsView({
     [state.userPreferences?.cvProfile]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = parseRouteParamsFromHash(window.location.hash);
+    if (params.jobId) {
+      const target = (state.jobs || []).find((j) => j.id === params.jobId || j.canonical_job_id === params.jobId);
+      if (target) {
+        setInspectedJobId(target.id);
+        setDrawerTab('fit');
+      }
+    }
+  }, [state.jobs]);
+
+  const redditCommunities = useMemo(() => {
+    const saved = state.userPreferences?.enabledRedditCommunities;
+    return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_REDDIT_COMMUNITIES;
+  }, [state.userPreferences?.enabledRedditCommunities]);
+
+  const socialSearches = useMemo(() => {
+    const saved = state.userPreferences?.socialSearches;
+    return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_X_SAVED_SEARCHES;
+  }, [state.userPreferences?.socialSearches]);
+
+  const includeRedditInScan = state.userPreferences?.includeRedditInScan !== false;
+
   const emptyDraft = {
     url: '',
     sourceUrl: '',
     provider: 'user_added',
     subreddit: '',
+    sourceAuthor: '',
+    sourceAccount: '',
+    sourcePostedAt: '',
+    leadKind: '',
     company: '',
     title: '',
     description: '',
@@ -243,23 +346,39 @@ export default function JobsView({
 
   const handleCreateJob = (e) => {
     e.preventDefault();
-    if (!draftJob.company.trim() || !draftJob.title.trim()) {
+    const provider = draftJob.provider || 'user_added';
+    const isSocial = SOCIAL_PROVIDERS.has(provider);
+    if (!isSocial && (!draftJob.company.trim() || !draftJob.title.trim())) {
       addToast('Company and Job title are required', 'warning');
       return;
     }
+    if (isSocial && !draftJob.title.trim() && !draftJob.description.trim() && !draftJob.sourceUrl.trim()) {
+      addToast('Provide a post URL, title, or caption for this social lead', 'warning');
+      return;
+    }
+
+    const companyName = draftJob.company.trim() || 'Company not identified — verify lead';
+    const employerIdentityStatus = draftJob.company.trim() ? 'confirmed' : 'unconfirmed';
+    const jobTitle = draftJob.title.trim() || 'Social Hiring Lead (Needs Review)';
 
     const nowIso = new Date().toISOString();
     const evalResult = classifyJobEligibility(
       {
-        title: draftJob.title,
+        title: jobTitle,
         description: draftJob.description,
         location: draftJob.location,
         employmentType: draftJob.employmentType
       },
       state.settings
     );
+    const expBandInfo = classifyExperienceBand({
+      requiredExperience: draftJob.requiredExperience,
+      graduationEligibilityWording: draftJob.graduationEligibilityWording,
+      title: jobTitle,
+      description: draftJob.description
+    });
     const storedJd = prepareJobDescriptionForStorage(draftJob.description, false);
-    const roleLane = inferRoleLane(draftJob.title, draftJob.description);
+    const roleLane = inferRoleLane(jobTitle, draftJob.description);
     const locationInfo = classifyLocationPriority(draftJob.location);
     const skills = draftJob.skillsText
       .split(',')
@@ -270,19 +389,22 @@ export default function JobsView({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const listingUrl = (draftJob.sourceUrl || draftJob.url || '').trim();
-    const applyUrl = (draftJob.url || draftJob.sourceUrl || '').trim();
-    const provider = draftJob.provider || 'user_added';
+    const applyUrl = (draftJob.url || '').trim();
+    const listingUrl = (draftJob.sourceUrl || (!isSocial ? applyUrl : '')).trim();
     const sourceLabel =
       draftJob.source.trim() ||
       (provider === 'reddit' && draftJob.subreddit
         ? `Reddit (${draftJob.subreddit})`
         : PROVIDER_LABELS[provider] || 'Manual Capture');
 
+    const leadKind = isSocial
+      ? draftJob.leadKind || (employerIdentityStatus === 'unconfirmed' ? 'unknown' : 'job_post')
+      : null;
+
     const newJob = createJob({
       id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      company: draftJob.company.trim(),
-      title: draftJob.title.trim(),
+      company: companyName,
+      title: jobTitle,
       officialApplicationUrl: applyUrl,
       canonicalJobUrl: listingUrl || applyUrl,
       sourceUrl: listingUrl || applyUrl,
@@ -290,6 +412,16 @@ export default function JobsView({
       subreddit: provider === 'reddit' ? draftJob.subreddit.trim() || 'r/developersIndia' : null,
       sourceType: draftJob.sourceType,
       sourceIdentifier: sourceLabel,
+      sourceAuthor: draftJob.sourceAuthor.trim(),
+      sourceAccount:
+        draftJob.sourceAccount.trim() ||
+        (provider === 'dailyfreshjobs' ? 'DailyFreshJobs' : provider === 'reddit' ? draftJob.subreddit.trim() : ''),
+      sourcePostedAt: draftJob.sourcePostedAt ? `${draftJob.sourcePostedAt}T00:00:00Z` : null,
+      leadKind,
+      employerIdentityStatus: isSocial ? employerIdentityStatus : null,
+      leadReviewStatus: isSocial ? 'needs_review' : null,
+      experienceBand: expBandInfo.band,
+      experienceEvidence: expBandInfo.evidence,
       location: locationInfo.normalizedLocation,
       locationPriorityRank: locationInfo.priorityRank,
       workMode: draftJob.workMode,
@@ -306,10 +438,11 @@ export default function JobsView({
           ? draftJob.salaryRange.trim()
           : '',
       applicationDeadline: draftJob.deadline,
-      postingDate: '',
+      postingDate: draftJob.sourcePostedAt || '',
       firstSeen: nowIso,
       lastSeen: nowIso,
       lastChecked: nowIso,
+      activeStatus: isSocial ? 'Unverified' : 'New',
       verificationLevel: 'unverified',
       eligibilityResult: evalResult.label,
       eligibilityDisplayLabel: evalResult.displayLabel,
@@ -376,6 +509,12 @@ export default function JobsView({
       if (job) {
         job.verificationLevel = level;
         job.lastChecked = nowIso;
+        if (job.leadReviewStatus === 'needs_review' || job.leadReviewStatus === 'unverified_lead') {
+          job.leadReviewStatus = 'reviewed';
+        }
+        if (job.activeStatus === 'Unverified' && (level === 'manually_confirmed' || level === 'link_checked')) {
+          job.activeStatus = 'Active';
+        }
       }
       const linkedApp = draft.applications.find((a) => a.jobId === jobId);
       if (linkedApp) {
@@ -505,14 +644,124 @@ export default function JobsView({
     return map;
   }, [state.jobs, searchProfile, cvProfile, state.projects, state.settings]);
 
+  const jobMetaMap = useMemo(() => {
+    const map = new Map();
+    for (const j of state.jobs || []) {
+      const jd = readJobDescription(j);
+      const exp = classifyExperienceBand({
+        requiredExperience: j.requiredExperience,
+        graduationEligibilityWording: j.graduationEligibilityWording,
+        title: j.title,
+        description: jd
+      });
+      const sal = parseAndNormalizeSalary('', j.disclosedSalaryRange);
+      const appState = getJobApplicationState(j, state.applications || []);
+      map.set(j.id, { jd, exp, sal, appState });
+    }
+    return map;
+  }, [state.jobs, state.applications]);
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setLaneFilter('all');
+    setEligibilityFilter('all');
+    setVerificationFilter('all');
+    setSalaryFilter('all');
+    setSourceFilter('all');
+    setWorkModeFilter('all');
+    setExperienceFilter('all');
+    setPostingAgeFilter('all');
+    setActiveStatusFilter('all');
+    setApplicationStateFilter('all');
+    setMinimumSalaryLpa('');
+    setIncludeUndisclosedSalary(true);
+    setMatchCategoryFilter('all');
+    setCityFilter('all');
+  };
+
+  const hasActiveExtraFilters =
+    Boolean(search.trim()) ||
+    laneFilter !== 'all' ||
+    eligibilityFilter !== 'all' ||
+    verificationFilter !== 'all' ||
+    salaryFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    workModeFilter !== 'all' ||
+    experienceFilter !== 'all' ||
+    postingAgeFilter !== 'all' ||
+    activeStatusFilter !== 'all' ||
+    applicationStateFilter !== 'all' ||
+    minimumSalaryLpa !== '' ||
+    !includeUndisclosedSalary ||
+    matchCategoryFilter !== 'all' ||
+    cityFilter !== 'all';
+
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const nowMs = Date.now();
+    const minLpaVal = minimumSalaryLpa !== '' && Number.isFinite(Number(minimumSalaryLpa)) ? Number(minimumSalaryLpa) : null;
+
     const list = (state.jobs || []).filter((j) => {
       if ((j.employmentType || 'full_time') !== employmentFilter) return false;
       if (laneFilter !== 'all' && j.roleFitResult !== laneFilter) return false;
       if (eligibilityFilter !== 'all' && j.eligibilityResult !== eligibilityFilter) return false;
       if (verificationFilter !== 'all' && j.verificationLevel !== verificationFilter) return false;
       if (salaryFilter !== 'all' && j.salaryStatus !== salaryFilter) return false;
+      if (!jobMatchesSourceFilter(j, sourceFilter)) return false;
+      if (workModeFilter !== 'all' && (j.workMode || 'unknown') !== workModeFilter) return false;
+
+      const meta = jobMetaMap.get(j.id);
+      if (experienceFilter !== 'all' && (meta?.exp?.band || 'unknown') !== experienceFilter) return false;
+
+      if (postingAgeFilter !== 'all') {
+        const maxDays = Number(postingAgeFilter);
+        const ts = j.postingDate || j.posted_date || j.sourcePostedAt || j.discoveredDate || j.discovered_date || j.firstSeen;
+        if (!ts) return false;
+        const dt = new Date(ts);
+        if (Number.isNaN(dt.getTime())) return false;
+        const ageDays = (nowMs - dt.getTime()) / (1000 * 60 * 60 * 24);
+        if (ageDays > maxDays) return false;
+      }
+
+      if (activeStatusFilter === 'all_active') {
+        if (j.activeStatus === 'Closed' || j.activeStatus === 'Expired') return false;
+      } else if (activeStatusFilter === 'closed_expired') {
+        if (j.activeStatus !== 'Closed' && j.activeStatus !== 'Expired') return false;
+      } else if (activeStatusFilter !== 'all') {
+        if (j.activeStatus !== activeStatusFilter) return false;
+      }
+
+      if (applicationStateFilter !== 'all') {
+        const appSt = meta?.appState?.status || 'Not applied';
+        if (applicationStateFilter === 'not_applied' && (meta?.appState?.applied || appSt !== 'Not applied')) return false;
+        if (applicationStateFilter === 'saved' && appSt !== 'Saved') return false;
+        if (applicationStateFilter === 'applied' && (!meta?.appState?.applied || appSt === 'Rejected' || appSt === 'Withdrawn')) return false;
+        if (applicationStateFilter === 'rejected_withdrawn' && appSt !== 'Rejected' && appSt !== 'Withdrawn') return false;
+      }
+
+      if (minLpaVal !== null) {
+        const sal = meta?.sal;
+        const isDisclosedNumeric =
+          j.salaryStatus !== 'undisclosed' &&
+          j.salaryStatus !== 'unknown' &&
+          j.salaryStatus !== 'conflicting' &&
+          sal?.disclosureStatus === 'disclosed' &&
+          sal?.salaryMaxLpa !== null;
+        if (!isDisclosedNumeric) {
+          if (!includeUndisclosedSalary) return false;
+        } else if (sal.salaryMaxLpa < minLpaVal) {
+          return false;
+        }
+      } else if (!includeUndisclosedSalary) {
+        const sal = meta?.sal;
+        const isDisclosedNumeric =
+          j.salaryStatus !== 'undisclosed' &&
+          j.salaryStatus !== 'unknown' &&
+          sal?.disclosureStatus === 'disclosed' &&
+          sal?.salaryMaxLpa !== null;
+        if (!isDisclosedNumeric) return false;
+      }
+
       const m = jobMatchMap.get(j.id);
       if (matchCategoryFilter !== 'all' && m?.matchCategory !== matchCategoryFilter) return false;
       if (cityFilter !== 'all') {
@@ -524,7 +773,25 @@ export default function JobsView({
         }
       }
       if (q) {
-        const hay = `${j.company} ${j.title} ${j.location} ${j.notes || ''}`.toLowerCase();
+        const srcText = (j.sources || [])
+          .map((s) => `${s.provider || ''} ${s.subreddit || ''} ${s.sourceAuthor || ''} ${s.sourceAccount || ''}`)
+          .join(' ');
+        const hay = [
+          j.company,
+          j.title,
+          j.location,
+          j.notes || '',
+          ...(Array.isArray(j.skills) ? j.skills : []),
+          ...(Array.isArray(j.preferredSkills) ? j.preferredSkills : []),
+          j.requiredExperience || '',
+          j.sourceIdentifier || '',
+          j.sourceAuthor || '',
+          j.sourceAccount || '',
+          srcText,
+          meta?.jd || ''
+        ]
+          .join(' ')
+          .toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -547,18 +814,45 @@ export default function JobsView({
       const bVer = VERIFICATION_RANK[b.verificationLevel] ?? 3;
       return aVer - bVer;
     });
-  }, [state.jobs, employmentFilter, laneFilter, eligibilityFilter, verificationFilter, salaryFilter, matchCategoryFilter, cityFilter, jobMatchMap, search]);
+  }, [
+    state.jobs,
+    employmentFilter,
+    laneFilter,
+    eligibilityFilter,
+    verificationFilter,
+    salaryFilter,
+    sourceFilter,
+    workModeFilter,
+    experienceFilter,
+    postingAgeFilter,
+    activeStatusFilter,
+    applicationStateFilter,
+    minimumSalaryLpa,
+    includeUndisclosedSalary,
+    matchCategoryFilter,
+    cityFilter,
+    jobMatchMap,
+    jobMetaMap,
+    search
+  ]);
 
   const handleScanForJobs = async () => {
     setScanningJobs(true);
     try {
-      let scan = await runLocalBridgeScan({ includeAts: true, includeYc: true, includeReddit: false });
+      const enabledSubs = redditCommunities.filter((c) => c.enabled !== false);
+      let scan = await runLocalBridgeScan({
+        includeAts: true,
+        includeYc: true,
+        includeReddit: includeRedditInScan,
+        subreddits: enabledSubs
+      });
       if (!scan.ok && scan.bridgeOffline) {
         scan = await discoverAllPermittedSources({
           companies: state.companies || [],
           includeAts: true,
           includeYc: true,
-          includeReddit: false,
+          includeReddit: includeRedditInScan,
+          subreddits: enabledSubs,
           settings: state.settings
         });
       }
@@ -579,7 +873,8 @@ export default function JobsView({
         retrievedTotal: scan.retrievedTotal ?? discoveredJobs.length,
         duplicatesLinked: scan.duplicatesLinked ?? reportRef?.counts?.duplicatesLinked ?? 0,
         newCount: reportRef?.counts?.new ?? 0,
-        sourceReports: scan.sourceReports || []
+        sourceReports: scan.sourceReports || [],
+        redditSummary: scan.redditSummary || null
       });
       addToast(
         `Scan complete: ${discoveredJobs.length} canonical jobs evaluated (+${reportRef?.counts?.new || 0} new) ✓`,
@@ -647,12 +942,20 @@ export default function JobsView({
     [state.jobs, inspectedJobId]
   );
 
+  const socialLeadsQueue = useMemo(() => buildSocialLeadsQueue(state.jobs || []), [state.jobs]);
+
   const renderJobCard = (job) => {
-    const jdText = readJobDescription(job);
+    const meta = jobMetaMap.get(job.id);
+    const jdText = meta?.jd ?? readJobDescription(job);
+    const expInfo = meta?.exp || { band: 'unknown', label: 'Unknown', evidence: '' };
+    const appState = meta?.appState || { applied: false, status: 'Not applied' };
     const stale = isJobVerificationStale(job.lastChecked);
     const expanded = Boolean(expandedJdIds[job.id]);
     const matchEval = jobMatchMap.get(job.id);
     const aiDrafts = aiDraftsByJobId[job.id];
+    const socialLead = isSocialLeadJob(job);
+    const postedDateStr = (job.postingDate || job.posted_date || (job.sourcePostedAt ? String(job.sourcePostedAt).slice(0, 10) : '') || '').slice(0, 10);
+    const discoveredDateStr = (job.discoveredDate || job.discovered_date || job.firstSeen || '').slice(0, 10);
     const payText =
       job.salaryStatus !== 'undisclosed' && job.salaryStatus !== 'unknown' && job.disclosedSalaryRange
         ? `${job.disclosedSalaryRange} (${job.salaryStatus})`
@@ -675,8 +978,16 @@ export default function JobsView({
                 {job.eligibilityResult}
               </span>
               <span className={`mvp-badge mvp-badge-ver-${job.verificationLevel}`}>
-                {job.verificationLevel}
+                {socialLead && job.verificationLevel === 'unverified' ? 'Social lead — unverified' : job.verificationLevel}
               </span>
+              {job.leadKind && (
+                <span className="mvp-badge mvp-badge-warn">
+                  {LEAD_KIND_LABELS[job.leadKind] || job.leadKind}
+                </span>
+              )}
+              {appState.status && appState.status !== 'Not applied' && (
+                <span className="mvp-badge mvp-badge-neutral">{appState.status}</span>
+              )}
               {job.activeStatus && job.activeStatus !== 'Active' && (
                 <span className={`mvp-badge mvp-badge-${job.activeStatus === 'Closed' || job.activeStatus === 'Expired' || job.activeStatus === 'Source error' ? 'not_eligible' : job.activeStatus === 'Closing soon' ? 'warn' : 'neutral'}`}>
                   {job.activeStatus}
@@ -690,6 +1001,10 @@ export default function JobsView({
               <strong>{job.location || 'Location unknown'}</strong> ({job.workMode || 'unknown'}) ·{' '}
               Pay: <strong>{payText}</strong> ·{' '}
               Lane: <strong>{job.roleFitResult || 'Other'}</strong> ·{' '}
+              Exp: <strong>{expInfo.label}</strong>
+              {expInfo.evidence ? ` (${expInfo.evidence})` : ''} ·{' '}
+              {postedDateStr ? `Posted: ${postedDateStr} · ` : ''}
+              {discoveredDateStr ? `Discovered: ${discoveredDateStr} · ` : ''}
               Checked: {(job.last_checked_date || job.lastChecked || 'Unknown').slice(0, 10)}
               {job.matchedJdText && (
                 <>
@@ -703,11 +1018,14 @@ export default function JobsView({
               <strong>Found on:</strong>{' '}
               {(Array.isArray(job.sources) && job.sources.length > 0
                 ? job.sources
-                : [{ id: 'fallback', provider: job.sourceType === 'ats_public' ? 'company_careers' : 'user_added', sourceUrl: job.officialApplicationUrl, sourceClass: job.sourceType === 'ats_public' ? 'employer_ats' : 'user_provided', sourceStatus: job.verificationLevel === 'unverified' ? 'unverified' : 'verified' }]
+                : [{ id: 'fallback', provider: job.sourceType === 'ats_public' ? 'company_careers' : 'user_added', sourceUrl: job.sourceUrl || job.officialApplicationUrl, sourceClass: job.sourceType === 'ats_public' ? 'employer_ats' : 'user_provided', sourceStatus: job.verificationLevel === 'unverified' ? 'unverified' : 'verified' }]
               ).map((src, sIdx) => (
                 <span key={src.id || sIdx} style={{ marginRight: '8px' }}>
                   <span className="mvp-badge mvp-badge-neutral">{formatFoundOnLabel(src)}</span>
-                  {src.sourceUrl && (
+                  {(src.sourceAuthor || job.sourceAuthor) && (
+                    <span style={{ marginLeft: '4px' }}>({src.sourceAuthor || job.sourceAuthor})</span>
+                  )}
+                  {isSafeExternalUrl(src.sourceUrl) && (
                     <>
                       {' '}
                       <a href={src.sourceUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11.5px' }}>
@@ -761,7 +1079,18 @@ export default function JobsView({
             >
               Inspect &amp; AI
             </button>
-            {job.officialApplicationUrl && (
+            {socialLead && isSafeExternalUrl(job.sourceUrl) && (
+              <a
+                className="btn btn-ghost btn-xs"
+                href={job.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                data-testid={`job-open-post-${job.id}`}
+              >
+                Open original post ↗
+              </a>
+            )}
+            {isSafeExternalUrl(job.officialApplicationUrl) && (
               <a
                 className="btn btn-ghost btn-xs"
                 href={job.officialApplicationUrl}
@@ -770,8 +1099,18 @@ export default function JobsView({
                 onClick={() => setPendingApplyTarget({ job })}
                 data-testid={`job-open-url-${job.id}`}
               >
-                Open URL
+                {socialLead ? 'Open employer application' : 'Open URL'}
               </a>
+            )}
+            {socialLead && job.verificationLevel === 'unverified' && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => handleUpdateVerification(job.id, 'manually_confirmed')}
+                data-testid={`verify-lead-${job.id}`}
+              >
+                Verify lead
+              </button>
             )}
             <button
               type="button"
@@ -926,10 +1265,16 @@ export default function JobsView({
           {[
             { id: 'linkedin', label: '+ LinkedIn' },
             { id: 'naukri', label: '+ Naukri' },
+            { id: 'wellfound', label: '+ Wellfound' },
+            { id: 'instahyre', label: '+ Instahyre' },
+            { id: 'startuparena', label: '+ StartupArena' },
+            { id: 'hirist', label: '+ Hirist' },
             { id: 'glassdoor', label: '+ Glassdoor' },
             { id: 'internshala', label: '+ Internshala' },
             { id: 'unstop', label: '+ Unstop' },
-            { id: 'reddit', label: '+ Reddit' }
+            { id: 'reddit', label: '+ Reddit' },
+            { id: 'x_twitter', label: '+ X / Twitter' },
+            { id: 'dailyfreshjobs', label: '+ DailyFreshJobs' }
           ].map((preset) => (
             <button
               key={preset.id}
@@ -940,6 +1285,7 @@ export default function JobsView({
                   ...emptyDraft,
                   provider: preset.id,
                   source: PROVIDER_LABELS[preset.id] || preset.id,
+                  sourceAccount: preset.id === 'dailyfreshjobs' ? 'DailyFreshJobs' : '',
                   sourceType: 'manual_only'
                 });
                 setShowAddForm(true);
@@ -975,10 +1321,11 @@ export default function JobsView({
           </button>
           <button
             type="button"
-            className={`ui-tab ${subTab === 'linkedin' ? 'active' : ''}`}
-            onClick={() => setSubTab('linkedin')}
+            className={`ui-tab ${subTab === 'social' || subTab === 'linkedin' ? 'active' : ''}`}
+            onClick={() => setSubTab('social')}
+            data-testid="tab-social-hiring"
           >
-            LinkedIn Shortcuts
+            Social Hiring
           </button>
           <button
             type="button"
@@ -1000,10 +1347,20 @@ export default function JobsView({
               Dismiss
             </button>
           </div>
+          {scanReport.redditSummary && (
+            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '12px' }} data-testid="scan-reddit-summary">
+              <strong>Reddit ({scanReport.redditSummary.communitiesChecked} communities):</strong>{' '}
+              {scanReport.redditSummary.retrievedPosts} social post(s) retrieved ·{' '}
+              {scanReport.redditSummary.jobLeads} job lead(s) ·{' '}
+              {scanReport.redditSummary.referralLeads} referral lead(s) ·{' '}
+              {scanReport.redditSummary.needsReview} need review ·{' '}
+              {scanReport.redditSummary.blockedCount + scanReport.redditSummary.errorCount} blocked/failed
+            </div>
+          )}
           {scanReport.sourceReports?.length > 0 && (
             <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '11px' }}>
               {scanReport.sourceReports
-                .slice(0, 10)
+                .slice(0, 14)
                 .map((sr) => `${sr.sourceName}: ${sr.operationalStatus} (${sr.filteredCount ?? sr.retrievedCount ?? 0})`)
                 .join(' · ')}
             </div>
@@ -1013,7 +1370,7 @@ export default function JobsView({
 
       {showAlertImporter && (
         <form className="card" onSubmit={handleImportJobAlerts} data-testid="alert-import-panel">
-          <h3>Import Job-Alert Emails (LinkedIn, Naukri, Instahyre, Wellfound, Hirist)</h3>
+          <h3>Import Job-Alert Emails (LinkedIn, Naukri, Instahyre, Wellfound, Hirist, StartupArena)</h3>
           <p className="mvp-muted-note">
             Paste one or more alert blocks separated by a blank line. We extract title, company, city, salary, and link with exact source provenance without scraping login-gated accounts.
           </p>
@@ -1025,6 +1382,7 @@ export default function JobsView({
               <option value="instahyre">Instahyre Alert</option>
               <option value="wellfound">Wellfound Alert</option>
               <option value="hirist">Hirist.tech Alert</option>
+              <option value="startuparena">StartupArena.gg Listing / Alert</option>
             </select>
             <button type="submit" className="btn btn-primary btn-xs" data-testid="alert-import-submit-btn">
               Parse &amp; Import Alerts
@@ -1104,13 +1462,15 @@ export default function JobsView({
 
           <div className="mvp-form-grid">
             <label className="mvp-field">
-              <span>Company *</span>
+              <span>
+                Company {SOCIAL_PROVIDERS.has(draftJob.provider) ? '(blank = Unconfirmed Lead)' : '*'}
+              </span>
               <input
                 name="company"
                 value={draftJob.company}
                 onChange={(e) => setDraftJob({ ...draftJob, company: e.target.value })}
-                placeholder="e.g. Razorpay"
-                required
+                placeholder={SOCIAL_PROVIDERS.has(draftJob.provider) ? 'Leave blank if company unconfirmed' : 'e.g. Razorpay'}
+                required={!SOCIAL_PROVIDERS.has(draftJob.provider)}
               />
             </label>
             <label className="mvp-field">
@@ -1120,11 +1480,11 @@ export default function JobsView({
                 value={draftJob.title}
                 onChange={(e) => setDraftJob({ ...draftJob, title: e.target.value })}
                 placeholder="e.g. Data Analyst"
-                required
+                required={!SOCIAL_PROVIDERS.has(draftJob.provider)}
               />
             </label>
             <label className="mvp-field">
-              <span>Official Application URL</span>
+              <span>Official Employer Application URL</span>
               <div style={{ display: 'flex', gap: '6px' }}>
                 <input
                   name="url"
@@ -1132,7 +1492,7 @@ export default function JobsView({
                   style={{ flex: 1 }}
                   value={draftJob.url}
                   onChange={(e) => setDraftJob({ ...draftJob, url: e.target.value })}
-                  placeholder="https://..."
+                  placeholder="https://careers.company.com/... (optional for social lead)"
                 />
                 <button
                   type="button"
@@ -1223,17 +1583,24 @@ export default function JobsView({
                   setDraftJob({
                     ...draftJob,
                     provider: p,
-                    source: PROVIDER_LABELS[p] || 'Manual Capture'
+                    source: PROVIDER_LABELS[p] || 'Manual Capture',
+                    sourceAccount: p === 'dailyfreshjobs' && !draftJob.sourceAccount ? 'DailyFreshJobs' : draftJob.sourceAccount
                   });
                 }}
                 data-testid="job-provider-select"
               >
                 <option value="linkedin">LinkedIn (Manual capture)</option>
                 <option value="naukri">Naukri (Manual capture)</option>
+                <option value="wellfound">Wellfound (Manual / alert)</option>
+                <option value="instahyre">Instahyre (Manual / alert)</option>
+                <option value="startuparena">StartupArena.gg (Manual capture)</option>
+                <option value="hirist">Hirist.tech (Manual / alert)</option>
                 <option value="glassdoor">Glassdoor (Manual capture)</option>
                 <option value="internshala">Internshala (Manual capture)</option>
                 <option value="unstop">Unstop (Manual capture)</option>
                 <option value="reddit">Reddit post (Manual capture)</option>
+                <option value="x_twitter">X / Twitter post (Manual capture)</option>
+                <option value="dailyfreshjobs">DailyFreshJobs / Instagram (Manual capture)</option>
                 <option value="company_careers">Company Careers Page</option>
                 <option value="referral">Referral / Recruiter</option>
                 <option value="user_added">User-added</option>
@@ -1253,16 +1620,50 @@ export default function JobsView({
               </label>
             )}
             <label className="mvp-field">
-              <span>Source Listing URL (if different from Apply URL)</span>
+              <span>Original Source Post / Listing URL (distinct from Apply URL)</span>
               <input
                 name="sourceUrl"
                 type="url"
                 value={draftJob.sourceUrl}
                 onChange={(e) => setDraftJob({ ...draftJob, sourceUrl: e.target.value })}
-                placeholder="https://www.linkedin.com/jobs/view/..."
+                placeholder="https://x.com/... or https://www.instagram.com/reel/..."
                 data-testid="job-source-url-input"
               />
             </label>
+            <label className="mvp-field">
+              <span>Source Author / Account</span>
+              <input
+                name="sourceAuthor"
+                value={draftJob.sourceAuthor}
+                onChange={(e) => setDraftJob({ ...draftJob, sourceAuthor: e.target.value })}
+                placeholder="e.g. @founder, u/poster, or DailyFreshJobs"
+                data-testid="job-source-author-input"
+              />
+            </label>
+            <label className="mvp-field">
+              <span>Original Post Date (if known)</span>
+              <input
+                name="sourcePostedAt"
+                type="date"
+                value={draftJob.sourcePostedAt}
+                onChange={(e) => setDraftJob({ ...draftJob, sourcePostedAt: e.target.value })}
+              />
+            </label>
+            {SOCIAL_PROVIDERS.has(draftJob.provider) && (
+              <label className="mvp-field">
+                <span>Social Lead Type</span>
+                <select
+                  name="leadKind"
+                  value={draftJob.leadKind || 'job_post'}
+                  onChange={(e) => setDraftJob({ ...draftJob, leadKind: e.target.value })}
+                >
+                  <option value="job_post">Job Post</option>
+                  <option value="referral">Referral Offer</option>
+                  <option value="hiring_signal">Hiring Signal</option>
+                  <option value="unknown">Needs Review</option>
+                </select>
+              </label>
+            )}
             <label className="mvp-field">
               <span>Source Label</span>
               <input
@@ -1384,10 +1785,25 @@ export default function JobsView({
             <div className="mvp-filters-row">
               <input
                 type="search"
-                placeholder="Search company, title, location..."
+                placeholder="Search company, title, skills, JD, subreddit, author..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                data-testid="jobs-search-input"
               />
+              <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} aria-label="Filter by Source">
+                <option value="all">All Sources</option>
+                <option value="ats">ATS / Company Careers</option>
+                <option value="linkedin">LinkedIn</option>
+                <option value="naukri">Naukri</option>
+                <option value="wellfound">Wellfound</option>
+                <option value="instahyre">Instahyre</option>
+                <option value="startuparena">StartupArena.gg</option>
+                <option value="hirist">Hirist.tech</option>
+                <option value="reddit">Reddit</option>
+                <option value="x_twitter">X / Twitter</option>
+                <option value="dailyfreshjobs">DailyFreshJobs (Instagram)</option>
+                <option value="manual">Manual / Other</option>
+              </select>
               <select value={matchCategoryFilter} onChange={(e) => setMatchCategoryFilter(e.target.value)} aria-label="Filter by AI Match Category">
                 <option value="all">All Match Tiers</option>
                 {MATCH_CATEGORIES.map((cat) => (
@@ -1413,13 +1829,64 @@ export default function JobsView({
                 className="btn btn-ghost btn-xs"
                 onClick={() => setMoreFiltersOpen((p) => !p)}
                 aria-expanded={moreFiltersOpen}
+                data-testid="toggle-more-filters-btn"
               >
                 More Filters {moreFiltersOpen ? '▴' : '▾'}
               </button>
+              {hasActiveExtraFilters && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={clearAllFilters}
+                  data-testid="clear-filters-btn"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
 
             {moreFiltersOpen && (
-              <div className="mvp-filters-row" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+              <div className="mvp-filters-row" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border)' }} data-testid="more-filters-row">
+                <select value={workModeFilter} onChange={(e) => setWorkModeFilter(e.target.value)} aria-label="Filter by Work Mode">
+                  <option value="all">All Work Modes</option>
+                  <option value="remote">Remote</option>
+                  <option value="hybrid">Hybrid</option>
+                  <option value="on-site">On-site</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+                <select value={experienceFilter} onChange={(e) => setExperienceFilter(e.target.value)} aria-label="Filter by Experience">
+                  <option value="all">All Experience</option>
+                  <option value="fresher">{EXPERIENCE_BAND_LABELS.fresher}</option>
+                  <option value="0_1">{EXPERIENCE_BAND_LABELS['0_1']}</option>
+                  <option value="0_2">{EXPERIENCE_BAND_LABELS['0_2']}</option>
+                  <option value="1_2">{EXPERIENCE_BAND_LABELS['1_2']}</option>
+                  <option value="3_plus">{EXPERIENCE_BAND_LABELS['3_plus']}</option>
+                  <option value="unknown">{EXPERIENCE_BAND_LABELS.unknown}</option>
+                </select>
+                <select value={postingAgeFilter} onChange={(e) => setPostingAgeFilter(e.target.value)} aria-label="Filter by Posting Age">
+                  <option value="all">Any Posting Age</option>
+                  <option value="1">Last 24 hours</option>
+                  <option value="3">Last 3 days</option>
+                  <option value="7">Last 7 days</option>
+                  <option value="14">Last 14 days</option>
+                  <option value="30">Last 30 days</option>
+                </select>
+                <select value={activeStatusFilter} onChange={(e) => setActiveStatusFilter(e.target.value)} aria-label="Filter by Active State">
+                  <option value="all">All Active States</option>
+                  <option value="all_active">All Active / Open Only</option>
+                  <option value="New">New</option>
+                  <option value="Updated">Updated</option>
+                  <option value="Closing soon">Closing soon</option>
+                  <option value="Unverified">Unverified</option>
+                  <option value="closed_expired">Closed / Expired history</option>
+                </select>
+                <select value={applicationStateFilter} onChange={(e) => setApplicationStateFilter(e.target.value)} aria-label="Filter by Application State">
+                  <option value="all">All Application States</option>
+                  <option value="not_applied">Not applied</option>
+                  <option value="saved">Saved</option>
+                  <option value="applied">Applied / Active process</option>
+                  <option value="rejected_withdrawn">Rejected / Withdrawn</option>
+                </select>
                 <select value={eligibilityFilter} onChange={(e) => setEligibilityFilter(e.target.value)}>
                   <option value="all">All Eligibility</option>
                   <option value="eligible">{PRD_ELIGIBILITY_LABELS.eligible}</option>
@@ -1445,9 +1912,111 @@ export default function JobsView({
                   <option value="disclosed">disclosed</option>
                   <option value="unknown">unknown</option>
                 </select>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}>
+                  <span>Min LPA:</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    placeholder="e.g. 7"
+                    style={{ width: '74px' }}
+                    value={minimumSalaryLpa}
+                    onChange={(e) => setMinimumSalaryLpa(e.target.value)}
+                    aria-label="Minimum Salary LPA"
+                  />
+                </label>
+                <label className="mvp-check-row" style={{ fontSize: '12px' }}>
+                  <input
+                    type="checkbox"
+                    checked={includeUndisclosedSalary}
+                    onChange={(e) => setIncludeUndisclosedSalary(e.target.checked)}
+                    aria-label="Include undisclosed salary"
+                  />
+                  <span>Include undisclosed salary</span>
+                </label>
               </div>
             )}
+
+            <div className="mvp-muted-note" style={{ marginTop: '8px', fontSize: '12px' }} data-testid="jobs-result-count">
+              Showing <strong>{openFilteredJobs.length}</strong> open ({primaryJobs.length} recommended · {ineligibleJobs.length} senior/ineligible) ·{' '}
+              <strong>{closedJobs.length}</strong> closed/expired
+            </div>
           </div>
+
+          {socialLeadsQueue.length > 0 && (
+            <div className="card" style={{ marginBottom: '12px' }} data-testid="social-leads-queue">
+              <div className="card-header-row">
+                <div>
+                  <strong>Social &amp; Referral Leads Queue ({socialLeadsQueue.length})</strong>
+                  <span className="mvp-muted-note" style={{ marginLeft: '8px', fontSize: '12px' }}>
+                    Unverified social posts &amp; referral offers stay separate from Top 10 until reviewed and verified.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => setShowSocialLeadsDrawer((p) => !p)}
+                  aria-expanded={showSocialLeadsDrawer}
+                >
+                  {showSocialLeadsDrawer ? 'Hide Social Leads' : `Review Social Leads (${socialLeadsQueue.length})`}
+                </button>
+              </div>
+              {showSocialLeadsDrawer && (
+                <div className="mvp-stack" style={{ marginTop: '10px' }}>
+                  {socialLeadsQueue.map((lead) => (
+                    <div key={`sl-${lead.id}`} className="mvp-checkpoint-card" style={{ padding: '10px 12px' }}>
+                      <div className="mvp-job-top">
+                        <div>
+                          <strong>{lead.title}</strong> · <span className="mvp-company-pill">{lead.company}</span>{' '}
+                          <span className="mvp-badge mvp-badge-warn">
+                            {LEAD_KIND_LABELS[lead.leadKind] || 'Social lead'}
+                          </span>{' '}
+                          <span className="mvp-badge mvp-badge-ver-unverified">
+                            {lead.verificationLevel === 'unverified' ? 'Social lead — unverified' : lead.verificationLevel}
+                          </span>
+                          <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '4px' }}>
+                            {lead.sourceAccount || lead.provider} {lead.sourceAuthor ? `· ${lead.sourceAuthor}` : ''}
+                          </div>
+                        </div>
+                        <div className="mvp-job-actions">
+                          {isSafeExternalUrl(lead.sourceUrl) && (
+                            <a className="btn btn-ghost btn-xs" href={lead.sourceUrl} target="_blank" rel="noreferrer">
+                              Open post ↗
+                            </a>
+                          )}
+                          {lead.verificationLevel === 'unverified' && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => handleUpdateVerification(lead.id, 'manually_confirmed')}
+                            >
+                              Verify lead
+                            </button>
+                          )}
+                          {onNavigate && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() =>
+                                onNavigate('outreach', {
+                                  jobId: lead.canonical_job_id || lead.id,
+                                  company: lead.company,
+                                  role: lead.title,
+                                  jobUrl: lead.officialApplicationUrl || lead.sourceUrl || ''
+                                })
+                              }
+                            >
+                              Link to Outreach
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {primaryJobs.length === 0 && ineligibleJobs.length === 0 ? (
             <div className="card mvp-empty">
@@ -1576,55 +2145,278 @@ export default function JobsView({
         </div>
       )}
 
-      {subTab === 'linkedin' && (
-        <div className="card">
-          <h3>LinkedIn Search Shortcuts (Manual Workflow — Zero Scraping)</h3>
-          <p className="mvp-muted-note">
-            Test each candidate URL in your browser and mark it tested/verified or edit the query. Save relevant posts manually into Jobs or Outreach.
-          </p>
-          <div className="mvp-stack" style={{ marginTop: '12px' }}>
-            {(state.linkedinShortcuts || []).map((sc) => (
-              <div key={sc.id} className="mvp-shortcut-row">
-                <div style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <strong>{sc.label}</strong>
-                    <span className={`mvp-badge mvp-badge-${sc.status === 'tested' ? 'likely_eligible' : 'unclear'}`}>
-                      {sc.status}
-                    </span>
-                    {sc.lastTested && <span className="mvp-muted-note">Tested: {sc.lastTested}</span>}
-                  </div>
-                  <input
-                    style={{ width: '100%', marginTop: '6px' }}
-                    value={sc.url}
-                    onChange={(e) =>
-                      mutateState((draft) => {
-                        const target = draft.linkedinShortcuts.find((x) => x.id === sc.id);
-                        if (target) target.url = e.target.value;
-                      })
-                    }
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  <a className="btn btn-primary btn-xs" href={sc.url} target="_blank" rel="noreferrer">
-                    Open
-                  </a>
-                  <button
-                    className="btn btn-ghost btn-xs"
-                    onClick={() =>
-                      mutateState((draft) => {
-                        const target = draft.linkedinShortcuts.find((x) => x.id === sc.id);
-                        if (target) {
-                          target.status = target.status === 'tested' ? 'unverified' : 'tested';
-                          target.lastTested = new Date().toISOString().slice(0, 10);
+      {(subTab === 'social' || subTab === 'linkedin') && (
+        <div className="mvp-stack" data-testid="social-hiring-panel">
+          {/* 1. X / Twitter Saved Searches */}
+          <div className="card">
+            <h3>X / Twitter Hiring Saved Searches (Manual Latest Search — Zero Auto-DM)</h3>
+            <p className="mvp-muted-note">
+              Open each query sorted by Latest on X, review the post, verify the author and company, then capture promising posts or contact respectfully and manually.
+            </p>
+            <div className="mvp-stack" style={{ marginTop: '10px' }}>
+              {socialSearches.map((sc) => {
+                const searchUrl = buildXSearchUrl(sc.query);
+                return (
+                  <div key={sc.id} className="mvp-shortcut-row" data-testid={`x-search-${sc.id}`}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <strong>{sc.label}</strong>
+                        <span className="mvp-badge mvp-badge-neutral">Saved search shortcut</span>
+                        <span className="mvp-muted-note" style={{ fontSize: '11.5px' }}>
+                          {sc.lastOpenedAt ? `Last opened: ${sc.lastOpenedAt.slice(0, 16).replace('T', ' ')}` : 'Not opened yet'}
+                        </span>
+                      </div>
+                      <input
+                        style={{ width: '100%', marginTop: '6px' }}
+                        aria-label={`X search query for ${sc.label}`}
+                        value={sc.query}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          mutateState((draft) => {
+                            if (!draft.userPreferences) draft.userPreferences = {};
+                            const base = Array.isArray(draft.userPreferences.socialSearches) && draft.userPreferences.socialSearches.length > 0
+                              ? draft.userPreferences.socialSearches
+                              : DEFAULT_X_SAVED_SEARCHES.map((x) => ({ ...x }));
+                            draft.userPreferences.socialSearches = base.map((item) =>
+                              item.id === sc.id ? { ...item, query: nextVal } : item
+                            );
+                          });
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <a
+                        className="btn btn-primary btn-xs"
+                        href={searchUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() =>
+                          mutateState((draft) => {
+                            if (!draft.userPreferences) draft.userPreferences = {};
+                            const base = Array.isArray(draft.userPreferences.socialSearches) && draft.userPreferences.socialSearches.length > 0
+                              ? draft.userPreferences.socialSearches
+                              : DEFAULT_X_SAVED_SEARCHES.map((x) => ({ ...x }));
+                            draft.userPreferences.socialSearches = base.map((item) =>
+                              item.id === sc.id ? { ...item, lastOpenedAt: new Date().toISOString() } : item
+                            );
+                          })
                         }
-                      })
-                    }
-                  >
-                    {sc.status === 'tested' ? 'Mark Unverified' : 'Mark Tested'}
-                  </button>
-                </div>
+                      >
+                        Open Latest ↗
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => copyText(sc.query, 'X query')}
+                      >
+                        Copy query
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => {
+                          setDraftJob({
+                            ...emptyDraft,
+                            provider: 'x_twitter',
+                            source: PROVIDER_LABELS.x_twitter,
+                            sourceType: 'manual_only',
+                            leadKind: 'job_post'
+                          });
+                          setShowAddForm(true);
+                        }}
+                      >
+                        Capture a post
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Reddit Communities */}
+          <div className="card">
+            <div className="card-header-row">
+              <div>
+                <h3>Reddit Hiring Communities</h3>
+                <p className="mvp-muted-note">
+                  Public read-only JSON is checked only for enabled communities during &ldquo;Scan for Jobs&rdquo;. HTTP 403/429 blocks fall back honestly to search shortcuts &amp; manual capture.
+                </p>
               </div>
-            ))}
+              <label className="mvp-check-row" style={{ fontSize: '12px' }}>
+                <input
+                  type="checkbox"
+                  checked={includeRedditInScan}
+                  onChange={(e) =>
+                    mutateState((draft) => {
+                      if (!draft.userPreferences) draft.userPreferences = {};
+                      draft.userPreferences.includeRedditInScan = e.target.checked;
+                    })
+                  }
+                />
+                <span>Include Reddit in Scan for Jobs</span>
+              </label>
+            </div>
+            <div className="mvp-stack" style={{ marginTop: '10px' }}>
+              {redditCommunities.map((rc) => {
+                const subClean = rc.subreddit.replace(/^r\//i, '');
+                const latestReport = (scanReport?.sourceReports || []).find(
+                  (sr) => sr.sourceId === `reddit:${subClean}`
+                );
+                const redditSearchUrl = `https://www.reddit.com/r/${encodeURIComponent(subClean)}/search/?q=hiring+OR+fresher+OR+referral&restrict_sr=1&sort=new`;
+                const statusText = latestReport
+                  ? `Public JSON checked: ${latestReport.operationalStatus} (${latestReport.filteredCount ?? 0} leads)`
+                  : rc.enabled
+                    ? 'Search shortcut (scan to check public JSON)'
+                    : 'Search shortcut only (disabled in scan)';
+                return (
+                  <div key={subClean} className="mvp-shortcut-row" data-testid={`reddit-community-${subClean}`}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <strong>r/{subClean}</strong>
+                        <span className={`mvp-badge ${latestReport?.operationalStatus === 'healthy' ? 'mvp-badge-likely_eligible' : latestReport?.operationalStatus === 'rate_limited_or_blocked' ? 'mvp-badge-warn' : 'mvp-badge-neutral'}`}>
+                          {rc.enabled ? 'Enabled' : 'Disabled'} · {statusText}
+                        </span>
+                        {latestReport?.lastCheckedAt && (
+                          <span className="mvp-muted-note" style={{ fontSize: '11.5px' }}>
+                            Checked: {latestReport.lastCheckedAt.slice(0, 16).replace('T', ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '3px' }}>
+                        {rc.note}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() =>
+                          mutateState((draft) => {
+                            if (!draft.userPreferences) draft.userPreferences = {};
+                            const base = Array.isArray(draft.userPreferences.enabledRedditCommunities) && draft.userPreferences.enabledRedditCommunities.length > 0
+                              ? draft.userPreferences.enabledRedditCommunities
+                              : DEFAULT_REDDIT_COMMUNITIES.map((c) => ({ ...c }));
+                            draft.userPreferences.enabledRedditCommunities = base.map((c) =>
+                              c.subreddit === subClean ? { ...c, enabled: !c.enabled } : c
+                            );
+                          })
+                        }
+                      >
+                        {rc.enabled ? 'Disable' : 'Enable'}
+                      </button>
+                      <a className="btn btn-primary btn-xs" href={redditSearchUrl} target="_blank" rel="noreferrer">
+                        Open Latest ↗
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => copyText(redditSearchUrl, `r/${subClean} URL`)}
+                      >
+                        Copy URL
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => {
+                          setDraftJob({
+                            ...emptyDraft,
+                            provider: 'reddit',
+                            subreddit: `r/${subClean}`,
+                            source: `Reddit (r/${subClean})`,
+                            sourceType: 'manual_only',
+                            leadKind: 'job_post'
+                          });
+                          setShowAddForm(true);
+                        }}
+                      >
+                        Capture post
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Instagram / DailyFreshJobs & Other Social Leads */}
+          <div className="card">
+            <h3>Instagram &amp; Other Social Leads (Manual Capture Only)</h3>
+            <p className="mvp-muted-note">
+              Instagram pages such as DailyFreshJobs are NOT automatically monitored or scraped. Paste the post/reel URL and caption manually into the capture form to track it as an unverified lead.
+            </p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                onClick={() => {
+                  setDraftJob({
+                    ...emptyDraft,
+                    provider: 'dailyfreshjobs',
+                    source: PROVIDER_LABELS.dailyfreshjobs,
+                    sourceAccount: 'DailyFreshJobs',
+                    sourceType: 'manual_only',
+                    leadKind: 'job_post'
+                  });
+                  setShowAddForm(true);
+                }}
+                data-testid="capture-dailyfreshjobs-btn"
+              >
+                + Capture DailyFreshJobs Post
+              </button>
+            </div>
+          </div>
+
+          {/* 4. LinkedIn Search Shortcuts (Preserved) */}
+          <div className="card">
+            <h3>LinkedIn Search Shortcuts (Manual Workflow — Zero Scraping)</h3>
+            <p className="mvp-muted-note">
+              Test each candidate URL in your browser and mark it tested/verified or edit the query. Save relevant posts manually into Jobs or Outreach.
+            </p>
+            <div className="mvp-stack" style={{ marginTop: '12px' }}>
+              {(state.linkedinShortcuts || []).map((sc) => (
+                <div key={sc.id} className="mvp-shortcut-row">
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong>{sc.label}</strong>
+                      <span className={`mvp-badge mvp-badge-${sc.status === 'tested' ? 'likely_eligible' : 'unclear'}`}>
+                        {sc.status}
+                      </span>
+                      {sc.lastTested && <span className="mvp-muted-note">Tested: {sc.lastTested}</span>}
+                    </div>
+                    <input
+                      style={{ width: '100%', marginTop: '6px' }}
+                      value={sc.url}
+                      onChange={(e) =>
+                        mutateState((draft) => {
+                          const target = draft.linkedinShortcuts.find((x) => x.id === sc.id);
+                          if (target) target.url = e.target.value;
+                        })
+                      }
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <a className="btn btn-primary btn-xs" href={sc.url} target="_blank" rel="noreferrer">
+                      Open
+                    </a>
+                    <button
+                      className="btn btn-ghost btn-xs"
+                      onClick={() =>
+                        mutateState((draft) => {
+                          const target = draft.linkedinShortcuts.find((x) => x.id === sc.id);
+                          if (target) {
+                            target.status = target.status === 'tested' ? 'unverified' : 'tested';
+                            target.lastTested = new Date().toISOString().slice(0, 10);
+                          }
+                        })
+                      }
+                    >
+                      {sc.status === 'tested' ? 'Mark Unverified' : 'Mark Tested'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -1749,15 +2541,63 @@ export default function JobsView({
                   )}
 
                   <div className="mvp-elig-box">
-                    <strong>Sources &amp; Official Apply URL</strong>
-                    {inspectedJob.officialApplicationUrl && (
-                      <div style={{ marginTop: '4px', fontSize: '12px', wordBreak: 'break-all' }}>
-                        <strong>Apply at:</strong>{' '}
-                        <a href={inspectedJob.officialApplicationUrl} target="_blank" rel="noreferrer">
-                          {inspectedJob.officialApplicationUrl}
-                        </a>
-                      </div>
-                    )}
+                    <strong>Discovery, Sources &amp; Related Contacts</strong>
+                    {(() => {
+                      const meta = jobMetaMap.get(inspectedJob.id);
+                      const cid = inspectedJob.canonical_job_id || inspectedJob.id;
+                      const linkedContacts = (state.outreach || []).filter(
+                        (c) =>
+                          c.jobId === cid ||
+                          c.canonicalJobId === cid ||
+                          (inspectedJob.company &&
+                            c.company &&
+                            c.company.trim().toLowerCase() === inspectedJob.company.trim().toLowerCase())
+                      );
+                      const postedStr = inspectedJob.postingDate || inspectedJob.posted_date || (inspectedJob.sourcePostedAt ? String(inspectedJob.sourcePostedAt).slice(0, 10) : '');
+                      const discoveredStr = (inspectedJob.discoveredDate || inspectedJob.discovered_date || inspectedJob.firstSeen || '').slice(0, 16).replace('T', ' ');
+                      return (
+                        <div style={{ marginTop: '6px', fontSize: '12px', display: 'grid', gap: '4px' }}>
+                          <div>
+                            <strong>Original Post / Source URL:</strong>{' '}
+                            {isSafeExternalUrl(inspectedJob.sourceUrl) ? (
+                              <a href={inspectedJob.sourceUrl} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>
+                                {inspectedJob.sourceUrl}
+                              </a>
+                            ) : (
+                              'Not recorded'
+                            )}
+                          </div>
+                          <div>
+                            <strong>Employer Application URL:</strong>{' '}
+                            {isSafeExternalUrl(inspectedJob.officialApplicationUrl) ? (
+                              <a href={inspectedJob.officialApplicationUrl} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>
+                                {inspectedJob.officialApplicationUrl}
+                              </a>
+                            ) : (
+                              'None (unverified social lead)'
+                            )}
+                          </div>
+                          <div>
+                            <strong>Source Author / Account:</strong> {inspectedJob.sourceAuthor || '—'} ·{' '}
+                            <strong>Subreddit / Account:</strong> {inspectedJob.sourceAccount || inspectedJob.sources?.[0]?.subreddit || '—'}
+                          </div>
+                          <div>
+                            <strong>Post Date:</strong> {postedStr || 'Unknown'} · <strong>Discovered:</strong> {discoveredStr || 'Unknown'} ·{' '}
+                            <strong>Verification:</strong> {inspectedJob.verificationLevel || 'unverified'}
+                          </div>
+                          <div>
+                            <strong>Experience Band:</strong> {meta?.exp?.label || 'Unknown'}
+                            {meta?.exp?.evidence ? ` (Evidence: "${meta.exp.evidence}")` : ''}
+                          </div>
+                          <div>
+                            <strong>Related Outreach Contacts ({linkedContacts.length}):</strong>{' '}
+                            {linkedContacts.length > 0
+                              ? linkedContacts.map((c) => `${c.name} (${c.stage})`).join(', ')
+                              : 'None linked yet'}
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <div className="mvp-pill-row" style={{ marginTop: '8px' }}>
                       <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleUpdateVerification(inspectedJob.id, 'link_checked')}>
                         Mark Link Checked
@@ -1768,6 +2608,23 @@ export default function JobsView({
                       <button type="button" className="btn btn-primary btn-xs" onClick={() => handlePromoteToApplication(inspectedJob)}>
                         Save to Applications
                       </button>
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() =>
+                            onNavigate('outreach', {
+                              jobId: inspectedJob.canonical_job_id || inspectedJob.id,
+                              company: inspectedJob.company,
+                              role: inspectedJob.title,
+                              jobUrl: inspectedJob.officialApplicationUrl || inspectedJob.sourceUrl || ''
+                            })
+                          }
+                          data-testid="add-related-contact-btn"
+                        >
+                          Add related contact
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

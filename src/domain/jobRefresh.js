@@ -237,6 +237,17 @@ export function mergeFeedSnapshotIntoState(state, feedData = {}, sourceHealthDat
       title: inc.title || existing.title,
       officialApplicationUrl: preferredApplyUrl,
       canonicalJobUrl: inc.canonicalJobUrl || existing.canonicalJobUrl,
+      sourceUrl: existing.sourceUrl || inc.sourceUrl || '',
+      leadKind: existing.leadKind || inc.leadKind || null,
+      sourceAuthor: existing.sourceAuthor || inc.sourceAuthor || '',
+      sourceAccount: existing.sourceAccount || inc.sourceAccount || '',
+      sourcePostId: existing.sourcePostId || inc.sourcePostId || '',
+      sourcePostedAt: existing.sourcePostedAt || inc.sourcePostedAt || null,
+      employerIdentityStatus:
+        existing.employerIdentityStatus === 'confirmed'
+          ? 'confirmed'
+          : inc.employerIdentityStatus || existing.employerIdentityStatus || null,
+      leadReviewStatus: existing.leadReviewStatus || inc.leadReviewStatus || null,
       location: inc.location || existing.location,
       locationPriorityRank: inc.locationPriorityRank ?? existing.locationPriorityRank,
       workMode: inc.workMode !== 'unknown' ? inc.workMode : existing.workMode,
