@@ -2024,65 +2024,65 @@ export default function JobsView({
             </div>
           )}
 
+          {blockedCareerPortals.length > 0 && (
+            <section className="card" style={{ marginBottom: '12px' }} data-testid="blocked-career-portals-jobs">
+          <div className="card-header-row">
+            <div>
+              <h3 style={{ margin: 0 }}>More Company Career Portals ({blockedCareerPortals.length})</h3>
+              <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                Manual discovery links for employers whose portals block automated feeds. Open the employer site, find a specific vacancy,
+                then use Capture a role to add its details here. These are company links, not pre-verified job listings.
+              </p>
+            </div>
+          </div>
+          <div className="mvp-stack" style={{ marginTop: '8px' }}>
+            {blockedCareerPortals.map((company) => {
+              const companyName = company.company_name || company.name;
+              const careersUrl = company.official_careers_url || company.careers_url;
+              return (
+                <div className="mvp-shortcut-row" key={companyName} data-testid="blocked-career-portal-row">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>{companyName}</strong>
+                    <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
+                      {(company.primary_locations || []).join(', ') || 'Locations vary'} · Manual search
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <a className="btn btn-primary btn-xs" href={careersUrl} target="_blank" rel="noopener noreferrer">
+                      Open careers ↗
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => {
+                        setDraftJob({
+                          ...emptyDraft,
+                          company: companyName,
+                          provider: 'company_careers',
+                          source: 'Company Careers Page',
+                          sourceType: 'manual_only',
+                          notes: 'Discovered via the company career portal. Add the specific vacancy URL and job description before saving.'
+                        });
+                        setIntakePath('manual');
+                        setShowAddForm(true);
+                        setSubTab('jobs');
+                      }}
+                    >
+                      Capture a role
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+            </section>
+          )}
           {primaryJobs.length === 0 && ineligibleJobs.length === 0 ? (
             <div className="card mvp-empty">
               No {EMPLOYMENT_TYPES.find((t) => t.id === employmentFilter)?.label.toLowerCase()} jobs match your filters. Click <strong>+ Add Job</strong> to capture a real opportunity manually.
             </div>
           ) : (
             <>
-              {blockedCareerPortals.length > 0 && (
-            <section className="card" style={{ marginBottom: '12px' }} data-testid="blocked-career-portals-jobs">
-              <div className="card-header-row">
-                <div>
-                  <h3 style={{ margin: 0 }}>More Company Career Portals ({blockedCareerPortals.length})</h3>
-                  <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
-                    Manual discovery links for employers whose portals block automated feeds. Open the employer site, find a specific vacancy,
-                    then use Capture a role to add its details here. These are company links, not pre-verified job listings.
-                  </p>
-                </div>
-              </div>
-              <div className="mvp-stack" style={{ marginTop: '8px' }}>
-                {blockedCareerPortals.map((company) => {
-                  const companyName = company.company_name || company.name;
-                  const careersUrl = company.official_careers_url || company.careers_url;
-                  return (
-                    <div className="mvp-shortcut-row" key={companyName} data-testid="blocked-career-portal-row">
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <strong>{companyName}</strong>
-                        <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
-                          {(company.primary_locations || []).join(', ') || 'Locations vary'} · Manual search
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <a className="btn btn-primary btn-xs" href={careersUrl} target="_blank" rel="noopener noreferrer">
-                          Open careers ↗
-                        </a>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-xs"
-                          onClick={() => {
-                            setDraftJob({
-                              ...emptyDraft,
-                              company: companyName,
-                              provider: 'company_careers',
-                              source: 'Company Careers Page',
-                              sourceType: 'manual_only',
-                              notes: 'Discovered via the company career portal. Add the specific vacancy URL and job description before saving.'
-                            });
-                            setIntakePath('manual');
-                            setShowAddForm(true);
-                            setSubTab('jobs');
-                          }}
-                        >
-                          Capture a role
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
           <div className="mvp-stack">{primaryJobs.map(renderJobCard)}</div>
 
               {ineligibleJobs.length > 0 && (
