@@ -124,8 +124,11 @@ describe('CI Workflow Repair & Preflight Check (§16 & §17)', () => {
     expect(out.feedOut.jobs.some((j) => j.company === 'Razorpay')).toBe(true);
     expect(out.feedOut.jobs.some((j) => j.provider === 'reddit' || j.sources?.some((s) => s.provider === 'reddit'))).toBe(true);
     const blockedSub = out.healthOut.sources.find((s) => s.sourceName === 'Reddit (r/FresherTechJobsIndia)');
-    expect(blockedSub.status).toBe('error');
+    // GitHub Actions classifies HTTP 403/429 as runner_blocked to distinguish
+    // CI egress/rate limits from ordinary source errors. Local runs retain "error".
+    expect(blockedSub.status).toBe(process.env.GITHUB_ACTIONS === 'true' ? 'runner_blocked' : 'error');
     expect(blockedSub.sourceCategory).toBe('social_community');
+    expect(out.failedOut.failures.some((failure) => failure.sourceName === 'Reddit (r/FresherTechJobsIndia)')).toBe(true);
   });
 });
 
