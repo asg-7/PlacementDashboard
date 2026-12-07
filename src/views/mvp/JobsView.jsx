@@ -218,6 +218,12 @@ export default function JobsView({
     [state.userPreferences?.cvProfile]
   );
 
+  // Portals that reject automated ATS probes remain discoverable as official manual-search links.
+  const blockedCareerPortals = (state.companies || [])
+    .filter((company) => company.ats_type === 'blocked_or_unverified')
+    .filter((company) => company.official_careers_url || company.careers_url)
+    .sort((a, b) => String(a.company_name || a.name).localeCompare(String(b.company_name || b.name)));
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = parseRouteParamsFromHash(window.location.hash);
@@ -2024,7 +2030,60 @@ export default function JobsView({
             </div>
           ) : (
             <>
-              <div className="mvp-stack">{primaryJobs.map(renderJobCard)}</div>
+              {blockedCareerPortals.length > 0 && (
+            <section className="card" style={{ marginBottom: '12px' }} data-testid="blocked-career-portals-jobs">
+              <div className="card-header-row">
+                <div>
+                  <h3 style={{ margin: 0 }}>More Company Career Portals ({blockedCareerPortals.length})</h3>
+                  <p className="mvp-muted-note" style={{ marginTop: '4px' }}>
+                    Manual discovery links for employers whose portals block automated feeds. Open the employer site, find a specific vacancy,
+                    then use Capture a role to add its details here. These are company links, not pre-verified job listings.
+                  </p>
+                </div>
+              </div>
+              <div className="mvp-stack" style={{ marginTop: '8px' }}>
+                {blockedCareerPortals.map((company) => {
+                  const companyName = company.company_name || company.name;
+                  const careersUrl = company.official_careers_url || company.careers_url;
+                  return (
+                    <div className="mvp-shortcut-row" key={companyName} data-testid="blocked-career-portal-row">
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <strong>{companyName}</strong>
+                        <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
+                          {(company.primary_locations || []).join(', ') || 'Locations vary'} · Manual search
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <a className="btn btn-primary btn-xs" href={careersUrl} target="_blank" rel="noopener noreferrer">
+                          Open careers ↗
+                        </a>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => {
+                            setDraftJob({
+                              ...emptyDraft,
+                              company: companyName,
+                              provider: 'company_careers',
+                              source: 'Company Careers Page',
+                              sourceType: 'manual_only',
+                              notes: 'Discovered via the company career portal. Add the specific vacancy URL and job description before saving.'
+                            });
+                            setIntakePath('manual');
+                            setShowAddForm(true);
+                            setSubTab('jobs');
+                          }}
+                        >
+                          Capture a role
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          <div className="mvp-stack">{primaryJobs.map(renderJobCard)}</div>
 
               {ineligibleJobs.length > 0 && (
                 <div className="card" style={{ marginTop: '12px' }}>
@@ -2121,14 +2180,31 @@ export default function JobsView({
             </table>
           </div>
 
-          <h4 style={{ marginTop: '16px' }}>Workday &amp; Blocked Portals (Deep-Link Only)</h4>
+          <h4 style={{ marginTop: '16px' }}>Workday &amp; Blocked Portals — Manual Discovery</h4>
           <p className="mvp-muted-note">
-            {(state.companies || [])
-              .filter((c) => c.ats_type === 'blocked_or_unverified')
-              .map((c) => c.name)
-              .join(', ') || 'None'}{' '}
-            — returned HTTP 429 / HTML protection on automated probes, so they remain deep-link-only and are not repeatedly probed.
+            These career sites returned HTTP 429 / HTML protection to automated probes. The dashboard will not repeatedly probe them,
+            but you can still open the official portal, search current vacancies manually and capture a specific role into Jobs.
+            A portal link is not itself a verified vacancy.
           </p>
+          <div className="mvp-stack" style={{ marginTop: '8px' }} data-testid="blocked-career-portals-health">
+            {blockedCareerPortals.map((company) => {
+              const companyName = company.company_name || company.name;
+              const careersUrl = company.official_careers_url || company.careers_url;
+              return (
+                <div className="mvp-shortcut-row" key={companyName}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>{companyName}</strong>
+                    <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
+                      {(company.primary_locations || []).join(', ') || 'Locations vary'} · Manual search · Not an imported vacancy
+                    </div>
+                  </div>
+                  <a className="btn btn-primary btn-xs" href={careersUrl} target="_blank" rel="noopener noreferrer">
+                    Open careers ↗
+                  </a>
+                </div>
+              );
+            })}
+          </div>
 
           <h4 style={{ marginTop: '16px' }}>Dead-Letter Log ({(failedFetches.failures || []).length})</h4>
           {(failedFetches.failures || []).length === 0 ? (
