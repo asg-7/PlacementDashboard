@@ -2,6 +2,8 @@ import { createJob, createJobSource } from '../../domain/canonicalModel.js';
 import { classifyExperienceBand, classifyJobEligibility } from '../../domain/jobClassifier.js';
 import { parseAndNormalizeSalary } from '../../domain/jobIntelligence.js';
 import { classifyLocationPriority } from '../../domain/jobParser.js';
+import { inferRoleFamilyWithConfidence } from '../../domain/rolePrep.js';
+import { inferRoleLane } from '../../utils/eligibility.js';
 import { prepareJobDescriptionForStorage } from '../../utils/jdCompression.js';
 
 export const DEFAULT_REDDIT_COMMUNITIES = [
@@ -171,6 +173,8 @@ function extractOutboundApplyUrl(postData = {}, permalinkUrl = '') {
 export async function fetchRedditJobs({
   subreddit = 'developersIndia',
   fetchImpl = globalThis.fetch,
+  redditAccessToken = null,
+  userAgent = 'PlacementOS2027-LocalJobCheck/1.0',
   nowIso = new Date().toISOString(),
   settings = {},
   timeoutMs = 7000
@@ -196,13 +200,16 @@ export async function fetchRedditJobs({
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetchImpl(
-      `https://www.reddit.com/r/${encodeURIComponent(subreddit)}/search.json?q=hiring+OR+fresher+OR+referral&restrict_sr=1&sort=new&limit=15`,
-      {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'PlacementOS2027-LocalJobCheck/1.0' }
-      }
-    );
+    const useOauth = Boolean(redditAccessToken);
+    const endpoint = useOauth
+      ? `https://oauth.reddit.com/r/${encodeURIComponent(subreddit)}/search?q=hiring+OR+fresher+OR+referral&restrict_sr=1&sort=new&limit=15&raw_json=1`
+      : `https://www.reddit.com/r/${encodeURIComponent(subreddit)}/search.json?q=hiring+OR+fresher+OR+referral&restrict_sr=1&sort=new&limit=15`;
+    const headers = { 'User-Agent': userAgent };
+    if (useOauth) headers.Authorization = `Bearer ${redditAccessToken}`;
+    const resp = await fetchImpl(endpoint, {
+      signal: controller.signal,
+      headers
+    });
     if (!resp.ok) {
       return {
         source: 'reddit',
@@ -251,6 +258,18 @@ export async function fetchRedditJobs({
       const locInfo = classifyLocationPriority(text);
       const elig = classifyJobEligibility({ title: d.title, description: d.selftext || '' }, settings);
       const expInfo = classifyExperienceBand({ title: d.title, description: d.selftext || '' });
+      const roleInfo = inferRoleFamilyWithConfidence({ title: d.title, jobDescription: d.selftext || '' });
+      const roleLane = inferRoleLane(d.title, d.selftext || '');
+      const seniority =
+        elig.label === 'senior' || expInfo.band === '3_plus'
+          ? 'senior'
+          : /\bintern\b/i.test(text)
+            ? 'internship'
+            : ['eligible', 'likely_eligible'].includes(elig.label) || ['fresher', '0_1', '0_2'].includes(expInfo.band)
+              ? 'entry_level'
+              : expInfo.band === '1_2'
+                ? 'junior_mid'
+                : 'unknown';
       const storedJd = prepareJobDescriptionForStorage(d.selftext || d.title, false);
       const sourceAuthor = d.author ? `u/${d.author}` : '';
       const sourcePostedAt = d.created_utc ? new Date(d.created_utc * 1000).toISOString() : null;
@@ -292,6 +311,10 @@ export async function fetchRedditJobs({
         salaryStatus: sal.disclosureStatus === 'disclosed' ? 'third-party-reported' : 'undisclosed',
         disclosedSalaryRange: sal.disclosureStatus === 'disclosed' ? sal.summary : '',
         postingDate: sourcePostedAt ? sourcePostedAt.slice(0, 10) : '',
+        postingDateReliability: sourcePostedAt ? 'publish_date' : 'missing',
+        roleFamily: roleInfo.family,
+        roleFitResult: roleLane,
+        seniority,
         eligibilityResult: elig.label,
         eligibilityDisplayLabel: elig.displayLabel,
         eligibilityExplanation: elig.explanation,
@@ -335,11 +358,14 @@ export async function fetchRedditJobs({
       error: null
     };
   } catch (err) {
+    const isBrowserContext = typeof window !== 'undefined';
+    const rawMsg = String(err?.message || '');
+    const corsLikely = isBrowserContext && /failed to fetch|networkerror|load failed/i.test(rawMsg);
     return {
       source: 'reddit',
       subreddit: `r/${subreddit}`,
       sourceName: `Reddit (r/${subreddit})`,
-      operationalStatus: 'error',
+      operationalStatus: corsLikely ? 'rate_limited_or_blocked' : 'error',
       success: false,
       fetchedAt: nowIso,
       retrievedCount: 0,
@@ -348,7 +374,9 @@ export async function fetchRedditJobs({
       needsReviewCount: 0,
       discussionsFilteredCount: 0,
       jobs: [],
-      error: err?.message || 'Reddit public JSON check failed — manual capture remains available.'
+      error: corsLikely
+        ? 'Blocked by browser CORS policy from direct client fetch — use deployed /api/scan-jobs, local bridge, or manual subreddit search.'
+        : rawMsg || 'Reddit public JSON check failed — manual capture remains available.'
     };
   } finally {
     clearTimeout(timer);
@@ -364,6 +392,8 @@ export async function fetchRedditCommunities({
   subreddits = DEFAULT_REDDIT_COMMUNITIES.filter((c) => c.enabled),
   concurrency = 3,
   fetchImpl = globalThis.fetch,
+  redditAccessToken = null,
+  userAgent = 'PlacementOS2027-LocalJobCheck/1.0',
   nowIso = new Date().toISOString(),
   settings = {},
   timeoutMs = 7000
@@ -391,6 +421,8 @@ export async function fetchRedditCommunities({
       results[idx] = await fetchRedditJobs({
         subreddit: item.subreddit,
         fetchImpl,
+        redditAccessToken,
+        userAgent,
         nowIso,
         settings,
         timeoutMs

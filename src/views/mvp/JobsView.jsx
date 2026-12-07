@@ -6,6 +6,7 @@ import Top10JobsPanel from '../../components/shared/Top10JobsPanel';
 import ApplyConfirmationDialog from '../../components/shared/ApplyConfirmationDialog';
 import { confirmExternalSubmissionInDraft } from '../../domain/applicationPipeline';
 import { createJob, createJobSource } from '../../domain/canonicalModel';
+import { reconcileCompanyRegistry } from '../../domain/companyRegistry';
 import { findDuplicateMatch, pickPreferredApplyUrl } from '../../domain/jobDeduplication';
 import {
   DEFAULT_JOB_SEARCH_PROFILE,
@@ -27,6 +28,9 @@ import { parseRouteParamsFromHash } from '../../shell/routes';
 import {
   evaluateJobWithLocalAi,
   generateDraftsWithLocalAi,
+  isDeployedHttpsOrigin,
+  isLocalBrowserOrigin,
+  runDeployedScan,
   runLocalBridgeScan
 } from '../../services/localAiBridge';
 import {
@@ -83,6 +87,7 @@ const PROVIDER_LABELS = {
   lever: 'Lever (Employer ATS)',
   ashby: 'Ashby (Employer ATS)',
   smartrecruiters: 'SmartRecruiters (Employer ATS)',
+  yc: 'Hacker News — Who is Hiring',
   company_careers: 'Company Careers Page',
   linkedin: 'LinkedIn',
   naukri: 'Naukri',
@@ -263,6 +268,8 @@ export default function JobsView({
   const [scanningJobs, setScanningJobs] = useState(false);
   const [scanReport, setScanReport] = useState(null);
   const [scanBreakdownExpanded, setScanBreakdownExpanded] = useState(true);
+  const [scanResultTab, setScanResultTab] = useState('actionable'); // 'actionable' | 'eligible' | 'review' | 'excluded' | 'all'
+  const [expandedScanJdIds, setExpandedScanJdIds] = useState({});
   const [showAlertImporter, setShowAlertImporter] = useState(false);
   const [alertImportText, setAlertImportText] = useState('');
   const [alertProvider, setAlertProvider] = useState('auto');
@@ -911,60 +918,150 @@ export default function JobsView({
 
   const handleScanForJobs = async () => {
     setScanningJobs(true);
+    const nowIso = new Date().toISOString();
     try {
       const enabledSubs = redditCommunities.filter((c) => c.enabled !== false);
-      let scan = await runLocalBridgeScan({
+      const scanCompanies = reconcileCompanyRegistry(state.companies || []);
+      const scanPayload = {
         includeAts: true,
         includeYc: true,
         includeReddit: includeRedditInScan,
         subreddits: enabledSubs
-      });
-      if (!scan.ok && scan.bridgeOffline) {
-        scan = await discoverAllPermittedSources({
-          companies: state.companies || [],
-          existingJobs: state.jobs || [],
-          includeAts: true,
-          includeYc: true,
-          includeReddit: includeRedditInScan,
-          subreddits: enabledSubs,
-          settings: state.settings
-        });
+      };
+      const isDeployed = isDeployedHttpsOrigin() || !isLocalBrowserOrigin();
+      let scan = null;
+      let scanWarning = '';
+
+      if (isDeployed) {
+        scan = await runDeployedScan(scanPayload);
+        if (!scan?.ok) {
+          setScanReport({
+            scannedAt: nowIso,
+            executionMode: 'vercel_api',
+            scanError: scan?.error || 'Deployed /api/scan-jobs failed. Existing jobs preserved.',
+            jobs: [],
+            retrievedTotal: 0,
+            duplicatesLinked: 0,
+            newCount: 0,
+            fresherEligibleCount: 0,
+            needsReviewCount: 0,
+            staleExcludedCount: 0,
+            seniorExcludedCount: 0,
+            sourceReports: [],
+            redditSummary: null
+          });
+          setScanBreakdownExpanded(true);
+          addToast(scan?.error || 'Deployed scan failed — existing jobs preserved.', 'error');
+          return;
+        }
+      } else {
+        scan = await runLocalBridgeScan(scanPayload);
+        if (!scan?.ok) {
+          if (scan?.httpError || scan?.malformedJson) {
+            scanWarning = `${scan.error} Falling back to browser-safe scan (Reddit may require CORS proxy or manual search).`;
+          }
+          scan = await discoverAllPermittedSources({
+            companies: scanCompanies,
+            existingJobs: state.jobs || [],
+            includeAts: true,
+            includeYc: true,
+            includeReddit: includeRedditInScan,
+            subreddits: enabledSubs,
+            settings: state.settings
+          });
+        }
       }
-      const discoveredJobs = Array.isArray(scan.jobs) ? scan.jobs : [];
+
+      const discoveredJobs = Array.isArray(scan?.jobs) ? scan.jobs : [];
+      const normalizedSourceReports = (scan?.sourceReports || []).map((sr) => ({
+        ...sr,
+        modeLabel: getSourceModeLabel(sr)
+      }));
+      const liveReports = normalizedSourceReports.filter((sr) => getSourceModeLabel(sr) === 'Live API');
+      const healthyLiveCount = liveReports.filter((sr) => sr.operationalStatus === 'healthy').length;
+      const allLiveFailed = liveReports.length > 0 && healthyLiveCount === 0 && discoveredJobs.length === 0;
+
+      if (allLiveFailed) {
+        setScanReport({
+          scannedAt: scan?.scannedAt || nowIso,
+          executionMode: scan?.executionMode || (isDeployed ? 'vercel_api' : 'browser_fallback'),
+          scanError: 'All automated sources failed during this scan. Existing job feed was preserved without overwriting.',
+          scanWarning,
+          jobs: [],
+          retrievedTotal: scan?.retrievedTotal ?? 0,
+          duplicatesLinked: 0,
+          newCount: 0,
+          fresherEligibleCount: 0,
+          needsReviewCount: 0,
+          staleExcludedCount: 0,
+          seniorExcludedCount: 0,
+          sourceReports: normalizedSourceReports,
+          redditSummary: scan?.redditSummary || null
+        });
+        setScanBreakdownExpanded(true);
+        addToast('All automated sources failed — previous feed preserved.', 'error');
+        return;
+      }
+
       let reportRef = null;
       mutateState((draft) => {
+        draft.companies = scanCompanies;
         const merged = mergeFeedSnapshotIntoState(
           draft,
-          { jobs: discoveredJobs, lastSuccessfulRefresh: scan.scannedAt },
+          { jobs: discoveredJobs, lastSuccessfulRefresh: scan?.scannedAt || nowIso },
           null,
           { trigger: 'ai_scanner' }
         );
         Object.assign(draft, merged.nextState);
         reportRef = merged.refreshRun;
       });
+
       const freshnessSummary =
-        scan.freshnessSummary || summarizeFreshnessAndEligibility(discoveredJobs, DEFAULT_MAX_POSTING_AGE_DAYS);
-      const normalizedSourceReports = (scan.sourceReports || []).map((sr) => ({
-        ...sr,
-        modeLabel: getSourceModeLabel(sr)
-      }));
+        scan?.freshnessSummary || summarizeFreshnessAndEligibility(discoveredJobs, DEFAULT_MAX_POSTING_AGE_DAYS);
+      const actionableCount =
+        (freshnessSummary.fresherEligibleCount ?? 0) + (freshnessSummary.needsReviewCount ?? 0);
+
       setScanReport({
-        scannedAt: scan.scannedAt || new Date().toISOString(),
-        retrievedTotal: scan.retrievedTotal ?? discoveredJobs.length,
-        duplicatesLinked: scan.duplicatesLinked ?? reportRef?.counts?.duplicatesLinked ?? 0,
+        scannedAt: scan?.scannedAt || nowIso,
+        executionMode: scan?.executionMode || (isDeployed ? 'vercel_api' : scanWarning ? 'browser_fallback' : 'bridge_or_browser'),
+        scanError: '',
+        scanWarning,
+        jobs: discoveredJobs,
+        retrievedTotal: scan?.retrievedTotal ?? discoveredJobs.length,
+        duplicatesLinked: scan?.duplicatesLinked ?? reportRef?.counts?.duplicatesLinked ?? 0,
         newCount: reportRef?.counts?.new ?? 0,
         fresherEligibleCount: freshnessSummary.fresherEligibleCount ?? 0,
         needsReviewCount: freshnessSummary.needsReviewCount ?? 0,
         staleExcludedCount: freshnessSummary.staleExcludedCount ?? 0,
         seniorExcludedCount: freshnessSummary.seniorExcludedCount ?? 0,
         sourceReports: normalizedSourceReports,
-        redditSummary: scan.redditSummary || null
+        redditSummary: scan?.redditSummary || null
       });
+      setScanResultTab(actionableCount > 0 ? 'actionable' : 'excluded');
+      setExpandedScanJdIds({});
       setScanBreakdownExpanded(true);
       addToast(
         `Scan complete: ${freshnessSummary.fresherEligibleCount ?? 0} fresher-eligible, ${freshnessSummary.needsReviewCount ?? 0} needs review (${discoveredJobs.length} total, +${reportRef?.counts?.new || 0} new) ✓`,
         'success'
       );
+    } catch (err) {
+      setScanReport({
+        scannedAt: nowIso,
+        executionMode: 'error',
+        scanError: err?.message || 'Unexpected scan error. Previous feed preserved.',
+        jobs: [],
+        retrievedTotal: 0,
+        duplicatesLinked: 0,
+        newCount: 0,
+        fresherEligibleCount: 0,
+        needsReviewCount: 0,
+        staleExcludedCount: 0,
+        seniorExcludedCount: 0,
+        sourceReports: [],
+        redditSummary: null
+      });
+      setScanBreakdownExpanded(true);
+      addToast(err?.message || 'Scan failed — existing feed preserved.', 'error');
     } finally {
       setScanningJobs(false);
     }
@@ -1433,16 +1530,42 @@ export default function JobsView({
         </div>
       </div>
 
-      {scanReport && (
+      {scanReport && (() => {
+        const scannedJobsList = Array.isArray(scanReport.jobs) ? scanReport.jobs : [];
+        const eligibleScanJobs = scannedJobsList.filter(
+          (j) => isConfirmedFresherEligibleLocal(j) && !isPostingStaleLocal(j, DEFAULT_MAX_POSTING_AGE_DAYS)
+        );
+        const reviewScanJobs = scannedJobsList.filter(
+          (j) =>
+            !isSeniorOrIneligibleLocal(j) &&
+            !isConfirmedFresherEligibleLocal(j) &&
+            !isPostingStaleLocal(j, DEFAULT_MAX_POSTING_AGE_DAYS)
+        );
+        const excludedScanJobs = scannedJobsList.filter(
+          (j) => isSeniorOrIneligibleLocal(j) || isPostingStaleLocal(j, DEFAULT_MAX_POSTING_AGE_DAYS)
+        );
+        const actionableScanJobs = [...eligibleScanJobs, ...reviewScanJobs];
+        const displayedScanJobs =
+          scanResultTab === 'eligible'
+            ? eligibleScanJobs
+            : scanResultTab === 'review'
+              ? reviewScanJobs
+              : scanResultTab === 'excluded'
+                ? excludedScanJobs
+                : scanResultTab === 'all'
+                  ? scannedJobsList
+                  : actionableScanJobs;
+
+        return (
         <div className="card" data-testid="scan-report-drawer">
           <div className="card-header-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
             <div>
               <strong>
-                Scan Report ({scanReport.scannedAt.slice(0, 16).replace('T', ' ')})
+                Scan Report ({scanReport.scannedAt.slice(0, 16).replace('T', ' ')}) — {scannedJobsList.length} listings discovered
               </strong>
               <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '2px' }}>
-                Confirmed fresher-eligible: <strong>{scanReport.fresherEligibleCount ?? 0}</strong> · Unclear / needs review:{' '}
-                <strong>{scanReport.needsReviewCount ?? 0}</strong> · Senior/ineligible excluded:{' '}
+                Confirmed fresher-eligible: <strong>{scanReport.fresherEligibleCount ?? eligibleScanJobs.length}</strong> · Unclear / needs review:{' '}
+                <strong>{scanReport.needsReviewCount ?? reviewScanJobs.length}</strong> · Senior/ineligible excluded:{' '}
                 <strong>{scanReport.seniorExcludedCount ?? 0}</strong> · Stale (&gt;{DEFAULT_MAX_POSTING_AGE_DAYS}d) excluded:{' '}
                 <strong>{scanReport.staleExcludedCount ?? 0}</strong> · Raw retrieved:{' '}
                 <strong>{scanReport.retrievedTotal}</strong> · +New: <strong>{scanReport.newCount}</strong> · Duplicates merged:{' '}
@@ -1457,7 +1580,7 @@ export default function JobsView({
                 aria-expanded={scanBreakdownExpanded}
                 data-testid="toggle-scan-breakdown-btn"
               >
-                {scanBreakdownExpanded ? 'Hide source breakdown' : `Show source breakdown (${(scanReport.sourceReports || []).length})`}
+                {scanBreakdownExpanded ? 'Hide source diagnostics' : `Show source diagnostics (${(scanReport.sourceReports || []).length})`}
               </button>
               <button type="button" className="btn btn-ghost btn-xs" onClick={() => setScanReport(null)}>
                 Dismiss
@@ -1465,8 +1588,181 @@ export default function JobsView({
             </div>
           </div>
 
+          {scanReport.scanError && (
+            <div className="mvp-banner mvp-banner-warn" style={{ marginTop: '10px' }} data-testid="scan-error-banner">
+              <div>
+                <strong>Scan failed cleanly:</strong> {scanReport.scanError}
+              </div>
+            </div>
+          )}
+
+          {scanReport.scanWarning && (
+            <div className="mvp-muted-note" style={{ marginTop: '6px', fontSize: '12px', color: '#fbbf24' }}>
+              {scanReport.scanWarning}
+            </div>
+          )}
+
+          {/* SCANNED LISTINGS (PRIMARY CONTENT: TITLES, LINKS & DESCRIPTIONS) */}
+          <div style={{ marginTop: '12px' }} data-testid="scan-results-section">
+            <div className="mvp-pill-row" style={{ marginBottom: '10px' }}>
+              <button
+                type="button"
+                className={`btn btn-xs ${scanResultTab === 'actionable' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setScanResultTab('actionable')}
+              >
+                Actionable ({actionableScanJobs.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${scanResultTab === 'eligible' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setScanResultTab('eligible')}
+              >
+                Eligible ({eligibleScanJobs.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${scanResultTab === 'review' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setScanResultTab('review')}
+              >
+                Needs Review ({reviewScanJobs.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${scanResultTab === 'excluded' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setScanResultTab('excluded')}
+              >
+                Excluded ({excludedScanJobs.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${scanResultTab === 'all' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setScanResultTab('all')}
+              >
+                All Results ({scannedJobsList.length})
+              </button>
+            </div>
+
+            {displayedScanJobs.length === 0 ? (
+              <div className="mvp-muted-note" style={{ fontSize: '12.5px', padding: '8px 0' }}>
+                {scannedJobsList.length === 0
+                  ? 'No automated listings were returned in this scan.'
+                  : 'No listings in this category — switch tabs above to inspect Review, Excluded, or All Results.'}
+              </div>
+            ) : (
+              <div className="mvp-stack" data-testid="scan-results-list">
+                {displayedScanJobs.slice(0, 50).map((job) => {
+                  const jdText = readJobDescription(job);
+                  const isExpanded = Boolean(expandedScanJdIds[job.id]);
+                  const appState = getJobApplicationState(job, state.applications || []);
+                  const applyUrl = isSafeExternalUrl(job.officialApplicationUrl) ? job.officialApplicationUrl : '';
+                  const postUrlCandidate = job.sourceUrl || job.canonicalJobUrl || '';
+                  const postUrl = isSafeExternalUrl(postUrlCandidate) ? postUrlCandidate : '';
+                  const showSeparatePostLink = Boolean(postUrl && postUrl !== applyUrl);
+                  const payDisplay =
+                    job.salaryStatus && job.salaryStatus !== 'undisclosed' && job.salaryStatus !== 'unknown' && job.disclosedSalaryRange
+                      ? job.disclosedSalaryRange
+                      : 'Salary undisclosed';
+                  const sourceLabel =
+                    job.provider === 'yc'
+                      ? 'Hacker News — Who is Hiring'
+                      : (job.sources?.[0] ? formatFoundOnLabel(job.sources[0]) : PROVIDER_LABELS[job.provider] || job.sourceIdentifier || 'Discovered source');
+                  const postedDate = (job.postingDate || job.posted_date || (job.sourcePostedAt ? String(job.sourcePostedAt).slice(0, 10) : '') || '').slice(0, 10);
+
+                  return (
+                    <div key={job.id} className="mvp-elig-box" data-testid={`scan-result-card-${job.id}`}>
+                      <div className="mvp-job-title-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        <div>
+                          <strong>{job.title}</strong>{' '}
+                          <span className="mvp-company-pill">{job.company}</span>
+                        </div>
+                        <div className="mvp-pill-row">
+                          <span className={`mvp-badge mvp-badge-${job.eligibilityResult}`}>
+                            {job.eligibilityResult}
+                          </span>
+                          <span className={`mvp-badge mvp-badge-ver-${job.verificationLevel}`}>
+                            {job.verificationLevel === 'unverified' ? 'Unverified lead' : job.verificationLevel}
+                          </span>
+                          {appState.applied && (
+                            <span className="mvp-badge mvp-badge-likely_eligible">Already {appState.status}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mvp-muted-note" style={{ fontSize: '12px', marginTop: '4px' }}>
+                        <strong>{sourceLabel}</strong> · {job.location || 'Location undisclosed'} ·{' '}
+                        {job.employmentType === 'internship' ? 'Internship' : 'Full-time'} · {payDisplay} · Posted:{' '}
+                        {postedDate || 'Date unknown'}
+                      </div>
+
+                      <div style={{ fontSize: '12.5px', marginTop: '6px', lineHeight: 1.45, color: 'var(--text-secondary, #cbd5e1)' }}>
+                        {jdText ? (
+                          isExpanded || jdText.length <= 240 ? (
+                            <span style={{ whiteSpace: 'pre-wrap' }}>{jdText}</span>
+                          ) : (
+                            <span>{jdText.slice(0, 240)}…</span>
+                          )
+                        ) : (
+                          <span className="mvp-muted-note">Description not provided by source.</span>
+                        )}
+                      </div>
+
+                      <div className="mvp-pill-row" style={{ marginTop: '8px', alignItems: 'center' }}>
+                        {applyUrl && (
+                          <a className="btn btn-primary btn-xs" href={applyUrl} target="_blank" rel="noreferrer">
+                            {job.applicationLinkConfidence === 'extracted_external_url'
+                              ? 'External link (from post) ↗'
+                              : 'Open application ↗'}
+                          </a>
+                        )}
+                        {showSeparatePostLink && (
+                          <a className="btn btn-ghost btn-xs" href={postUrl} target="_blank" rel="noreferrer">
+                            View original post ↗
+                          </a>
+                        )}
+                        {!applyUrl && postUrl && !showSeparatePostLink && (
+                          <a className="btn btn-ghost btn-xs" href={postUrl} target="_blank" rel="noreferrer">
+                            View original listing ↗
+                          </a>
+                        )}
+                        {!applyUrl && !postUrl && (
+                          <span className="mvp-muted-note" style={{ fontSize: '11.5px' }}>Link not available</span>
+                        )}
+                        {jdText && jdText.length > 240 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() =>
+                              setExpandedScanJdIds((prev) => ({ ...prev, [job.id]: !prev[job.id] }))
+                            }
+                            data-testid={`scan-expand-jd-${job.id}`}
+                          >
+                            {isExpanded ? 'Collapse description' : 'Expand full description'}
+                          </button>
+                        )}
+                        {!appState.applied && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => handlePromoteToApplication(job)}
+                          >
+                            + Save / Apply
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {displayedScanJobs.length > 50 && (
+                  <div className="mvp-muted-note" style={{ fontSize: '12px' }}>
+                    Showing first 50 of {displayedScanJobs.length} results here; all records are available in the Jobs tab below.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {scanBreakdownExpanded && (
-            <div style={{ marginTop: '10px' }} data-testid="scan-breakdown-panel">
+            <div style={{ marginTop: '14px' }} data-testid="scan-breakdown-panel">
               {scanReport.redditSummary && (
                 <div className="mvp-elig-box" style={{ marginBottom: '10px', fontSize: '12px' }} data-testid="scan-reddit-summary">
                   <strong>Reddit Community Breakdown ({scanReport.redditSummary.communitiesChecked} communities):</strong>{' '}
@@ -1487,11 +1783,12 @@ export default function JobsView({
                         <th>Mode</th>
                         <th>Status</th>
                         <th>Requested</th>
-                        <th>Retrieved</th>
-                        <th>Filtered</th>
-                        <th>New</th>
-                        <th>Dupes</th>
-                        <th>Filter Reasons / Notes</th>
+                        <th>Raw retrieved</th>
+                        <th>Parsed / retained</th>
+                        <th>Excluded</th>
+                        <th>New this scan</th>
+                        <th>Duplicates</th>
+                        <th>Excluded / error reasons</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1523,8 +1820,9 @@ export default function JobsView({
                             <td style={{ fontSize: '11.5px', whiteSpace: 'nowrap' }}>
                               {sr.requestedAt ? sr.requestedAt.slice(11, 19) + 'Z' : '—'}
                             </td>
-                            <td>{sr.retrievedCount ?? 0}</td>
-                            <td>{sr.filteredCount ?? 0}</td>
+                            <td>{sr.rawCount ?? sr.retrievedCount ?? 0}</td>
+                            <td>{sr.parsedRetainedCount ?? sr.filteredCount ?? 0}</td>
+                            <td>{sr.excludedCount ?? 0}</td>
                             <td>{sr.newCount ?? 0}</td>
                             <td>{sr.duplicateCount ?? 0}</td>
                             <td style={{ fontSize: '11.5px', maxWidth: '340px' }}>{formatFilterReasons(sr)}</td>
@@ -1538,7 +1836,8 @@ export default function JobsView({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {showAlertImporter && (
         <form className="card" onSubmit={handleImportJobAlerts} data-testid="alert-import-panel">

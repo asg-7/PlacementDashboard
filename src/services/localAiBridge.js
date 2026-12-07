@@ -13,6 +13,55 @@ export function isDeployedHttpsOrigin() {
   return protocol === 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1';
 }
 
+export function isLocalBrowserOrigin() {
+  if (typeof window === 'undefined') return true;
+  const { hostname } = window.location;
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+export async function runDeployedScan(
+  options = {},
+  { scanUrl = '/api/scan-jobs', fetchImpl = globalThis.fetch } = {}
+) {
+  try {
+    const resp = await fetchImpl(scanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options)
+    });
+    let payload = null;
+    try {
+      payload = await resp.json();
+    } catch {
+      return {
+        ok: false,
+        apiUnavailable: false,
+        httpError: true,
+        status: resp.status,
+        malformedJson: true,
+        error: `Deployed scan API returned malformed JSON (HTTP ${resp.status}).`
+      };
+    }
+    if (!resp.ok || !payload?.ok) {
+      return {
+        ok: false,
+        apiUnavailable: false,
+        httpError: true,
+        status: resp.status,
+        error: payload?.error || `Deployed scan API returned HTTP ${resp.status}.`
+      };
+    }
+    return payload;
+  } catch (err) {
+    return {
+      ok: false,
+      apiUnavailable: true,
+      httpError: false,
+      error: err?.message || 'Deployed /api/scan-jobs endpoint unreachable.'
+    };
+  }
+}
+
 export async function getLocalAiStatus({
   bridgeUrl = LOCAL_BRIDGE_URL,
   fetchImpl = globalThis.fetch
@@ -97,21 +146,49 @@ export async function runLocalBridgeScan(
   options = {},
   { bridgeUrl = LOCAL_BRIDGE_URL, fetchImpl = globalThis.fetch } = {}
 ) {
+  if (isDeployedHttpsOrigin() || !isLocalBrowserOrigin()) {
+    return {
+      ok: false,
+      bridgeSkipped: true,
+      bridgeOffline: true,
+      error: 'Deployed non-localhost origin — skipping 127.0.0.1 local bridge.'
+    };
+  }
   try {
     const resp = await fetchImpl(`${bridgeUrl}/api/scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(options)
     });
-    if (!resp.ok) {
-      return { ok: false, bridgeOffline: false, error: `Bridge scan returned HTTP ${resp.status}.` };
+    let payload = null;
+    try {
+      payload = await resp.json();
+    } catch {
+      return {
+        ok: false,
+        bridgeOffline: false,
+        httpError: true,
+        malformedJson: true,
+        status: resp.status,
+        error: `Bridge scan returned invalid JSON (HTTP ${resp.status}).`
+      };
     }
-    return await resp.json();
+    if (!resp.ok || payload?.ok === false) {
+      return {
+        ok: false,
+        bridgeOffline: false,
+        httpError: true,
+        status: resp.status,
+        error: payload?.error || `Bridge scan returned HTTP ${resp.status}.`
+      };
+    }
+    return payload;
   } catch {
     return {
       ok: false,
       bridgeOffline: true,
-      error: 'Local bridge (127.0.0.1:3001) unavailable — running browser-safe ATS + YC scan fallback.'
+      httpError: false,
+      error: 'Local bridge (127.0.0.1:3001) unavailable — running browser-safe ATS + HN scan fallback.'
     };
   }
 }

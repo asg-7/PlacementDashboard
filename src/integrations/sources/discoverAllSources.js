@@ -1,4 +1,5 @@
 import { runCompanyDiscoveryBatch } from '../../domain/atsAdapters.js';
+import { reconcileCompanyRegistry } from '../../domain/companyRegistry.js';
 import { deduplicateJobsCanonical, findDuplicateMatch } from '../../domain/jobDeduplication.js';
 import { fetchYcJobs } from './yc.js';
 import { DEFAULT_REDDIT_COMMUNITIES, fetchRedditCommunities } from './reddit.js';
@@ -80,7 +81,7 @@ export const SOURCE_CAPABILITY_MANIFEST = [
   { id: 'lever', name: 'Lever ATS Boards', mode: 'direct_public_api', defaultEnabled: true, note: 'Public read-only Lever postings API.' },
   { id: 'ashby', name: 'Ashby ATS Boards', mode: 'direct_public_api', defaultEnabled: true, note: 'Public read-only Ashby job board API.' },
   { id: 'smartrecruiters', name: 'SmartRecruiters ATS Boards', mode: 'direct_public_api', defaultEnabled: true, note: 'Public read-only SmartRecruiters postings API.' },
-  { id: 'yc', name: 'Y Combinator / HN Who is Hiring', mode: 'direct_public_api', defaultEnabled: true, note: 'Public HN Algolia/Firebase API.' },
+  { id: 'yc', name: 'Hacker News — Who is Hiring (community thread)', mode: 'direct_public_api', defaultEnabled: true, note: 'Public HN Algolia/Firebase API (community hiring thread).' },
   {
     id: 'reddit',
     name: 'Reddit Hiring Communities',
@@ -100,11 +101,14 @@ export const SOURCE_CAPABILITY_MANIFEST = [
 
 export async function discoverAllPermittedSources({
   companies = [],
+  reconcileCompanies = true,
   existingJobs = [],
   includeAts = true,
   includeYc = true,
   includeReddit = false,
   subreddits = DEFAULT_REDDIT_COMMUNITIES.filter((c) => c.enabled),
+  redditAccessToken = null,
+  redditUserAgent = 'PlacementOS2027-LocalJobCheck/1.0',
   fetchImpl = globalThis.fetch,
   nowIso = new Date().toISOString(),
   settings = {},
@@ -117,15 +121,17 @@ export async function discoverAllPermittedSources({
   const tasks = [];
 
   if (includeAts) {
-    const verified = (companies || []).filter((c) => (c.source_status || c.test_status) === 'verified_active');
+    const effectiveCompanies = reconcileCompanies ? reconcileCompanyRegistry(companies) : companies || [];
+    const verified = effectiveCompanies.filter((c) => (c.source_status || c.test_status) === 'verified_active');
     if (verified.length > 0) {
       const atsRequestedAt = new Date().toISOString();
       tasks.push(
-        runCompanyDiscoveryBatch(verified, { fetchImpl, nowIso, settings }).then((batch) => {
+        runCompanyDiscoveryBatch(verified, { fetchImpl, nowIso, settings, concurrency: 4 }).then((batch) => {
           for (const r of batch.results) {
             const jobs = r.jobs || [];
             rawJobs.push(...jobs);
             const counts = countNewAndDuplicatesForJobs(jobs, existingJobs, maxPostingAgeDays, nowIso);
+            const excludedCount = counts.staleCount + counts.seniorCount;
             sourceReports.push({
               sourceId: `${r.atsProvider}:${r.companyName}`,
               sourceName: `${r.companyName} (${r.atsProvider})`,
@@ -135,7 +141,10 @@ export async function discoverAllPermittedSources({
               operationalStatus: r.ok ? 'healthy' : 'error',
               lastSuccessfulScan: r.ok ? nowIso : null,
               retrievedCount: r.rawCount || 0,
+              rawCount: r.rawCount || 0,
               filteredCount: jobs.length,
+              parsedRetainedCount: jobs.length,
+              excludedCount,
               newCount: counts.newCount,
               duplicateCount: counts.duplicateCount,
               failedCount: r.ok ? 0 : 1,
@@ -148,6 +157,26 @@ export async function discoverAllPermittedSources({
           }
         })
       );
+    } else {
+      sourceReports.push({
+        sourceId: 'ats:registry',
+        sourceName: 'Verified ATS Registry',
+        mode: 'live_api',
+        modeLabel: 'Live API',
+        requestedAt: nowIso,
+        operationalStatus: 'error',
+        lastSuccessfulScan: null,
+        retrievedCount: 0,
+        rawCount: 0,
+        filteredCount: 0,
+        parsedRetainedCount: 0,
+        excludedCount: 0,
+        newCount: 0,
+        duplicateCount: 0,
+        failedCount: 0,
+        filterReasons: null,
+        error: 'No verified ATS company boards were scheduled.'
+      });
     }
   }
 
@@ -158,7 +187,8 @@ export async function discoverAllPermittedSources({
         const jobs = res.jobs || [];
         rawJobs.push(...jobs);
         const counts = countNewAndDuplicatesForJobs(jobs, existingJobs, maxPostingAgeDays, nowIso);
-        const excludedNonMatch = Math.max(0, (res.retrievedCount || 0) - jobs.length);
+        const rawTotal = res.retrievedCount || jobs.length;
+        const excludedNonMatch = Math.max(0, rawTotal - jobs.length);
         sourceReports.push({
           sourceId: 'yc',
           sourceName: res.sourceName,
@@ -167,8 +197,11 @@ export async function discoverAllPermittedSources({
           requestedAt: ycRequestedAt,
           operationalStatus: res.operationalStatus,
           lastSuccessfulScan: res.success ? nowIso : null,
-          retrievedCount: res.retrievedCount || 0,
+          retrievedCount: rawTotal,
+          rawCount: rawTotal,
           filteredCount: jobs.length,
+          parsedRetainedCount: jobs.length,
+          excludedCount: excludedNonMatch + counts.staleCount + counts.seniorCount,
           newCount: counts.newCount,
           duplicateCount: counts.duplicateCount,
           failedCount: res.success ? 0 : 1,
@@ -186,7 +219,14 @@ export async function discoverAllPermittedSources({
   if (includeReddit) {
     const redditRequestedAt = new Date().toISOString();
     tasks.push(
-      fetchRedditCommunities({ subreddits, fetchImpl, nowIso, settings }).then((res) => {
+      fetchRedditCommunities({
+        subreddits,
+        fetchImpl,
+        redditAccessToken,
+        userAgent: redditUserAgent,
+        nowIso,
+        settings
+      }).then((res) => {
         const allRedditJobs = res.jobs || [];
         rawJobs.push(...allRedditJobs);
         sourceReports.push(
@@ -195,11 +235,15 @@ export async function discoverAllPermittedSources({
               (j) => String(j.subreddit || '').toLowerCase() === String(sr.subreddit || '').toLowerCase()
             );
             const counts = countNewAndDuplicatesForJobs(subJobs, existingJobs, maxPostingAgeDays, nowIso);
+            const excludedCount = (sr.discussionsFilteredCount || 0) + counts.staleCount + counts.seniorCount;
             return {
               ...sr,
               mode: 'live_with_fallback',
               modeLabel: 'Live API',
               requestedAt: redditRequestedAt,
+              rawCount: sr.retrievedCount ?? 0,
+              parsedRetainedCount: sr.filteredCount ?? subJobs.length,
+              excludedCount,
               newCount: counts.newCount,
               duplicateCount: counts.duplicateCount,
               filterReasons: {
@@ -234,12 +278,15 @@ export async function discoverAllPermittedSources({
               : 'manual_or_url_capture',
         lastSuccessfulScan: null,
         retrievedCount: 0,
+        rawCount: 0,
         filteredCount: 0,
+        parsedRetainedCount: 0,
+        excludedCount: 0,
         newCount: 0,
         duplicateCount: 0,
         failedCount: 0,
         filterReasons: null,
-        error: cap.note
+        error: `Not scanned — manual source. ${cap.note}`
       });
     }
   }

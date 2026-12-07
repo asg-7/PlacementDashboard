@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/scan-jobs.js": {
+      "maxDuration": 60
+    }
+  }
+}

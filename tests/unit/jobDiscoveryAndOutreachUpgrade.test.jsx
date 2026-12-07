@@ -3,10 +3,15 @@ import path from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { createJob, createJobSource, inferJobProvider } from '../../src/domain/canonicalModel';
+import { runCompanyDiscoveryBatch } from '../../src/domain/atsAdapters';
+import { reconcileCompanyRegistry } from '../../src/domain/companyRegistry';
 import { classifyExperienceBand } from '../../src/domain/jobClassifier';
 import { deduplicateJobsCanonical, findDuplicateMatch } from '../../src/domain/jobDeduplication';
 import { mergeFeedSnapshotIntoState } from '../../src/domain/jobRefresh';
 import { buildSocialLeadsQueue, buildTop10JobsToday, scoreJobForShortlist } from '../../src/domain/jobScoring';
+import { migrateStateToLatest } from '../../src/domain/migrations';
+import { runDeployedScan, runLocalBridgeScan } from '../../src/services/localAiBridge';
+import scanJobsHandler from '../../api/scan-jobs.js';
 import {
   DEFAULT_X_SAVED_SEARCHES,
   SOURCE_CAPABILITY_MANIFEST,
@@ -753,8 +758,8 @@ describe('Feed Freshness Cutoff & Scan Report Transparency', () => {
       expect(reportDrawer).toHaveTextContent(/Unclear \/ needs review:/i);
       const breakdown = within(reportDrawer).getByTestId('scan-breakdown-panel');
       expect(within(breakdown).getByText('Requested')).toBeInTheDocument();
-      expect(within(breakdown).getByText('Dupes')).toBeInTheDocument();
-      expect(within(breakdown).getByText('Filter Reasons / Notes')).toBeInTheDocument();
+      expect(within(breakdown).getByText('Duplicates')).toBeInTheDocument();
+      expect(within(breakdown).getByText('Excluded / error reasons')).toBeInTheDocument();
       expect(within(breakdown).getByText('Wellfound')).toBeInTheDocument();
       expect(within(breakdown).getAllByText('Manual Only').length).toBeGreaterThan(0);
       expect(within(breakdown).getByText('Saved Search')).toBeInTheDocument();
@@ -797,5 +802,235 @@ describe('Feed Freshness Cutoff & Scan Report Transparency', () => {
     expect(cloudsekHealth.status).not.toBe('healthy');
     expect(cloudsekHealth.filterReasons.retainedOnFailure).toBeGreaterThan(0);
     expect(out.feedOut.jobs.some((j) => j.company === 'CloudSEK')).toBe(true);
+  });
+});
+
+describe('Company Registry Reconciliation, Bounded Concurrency & Vercel /api/scan-jobs', () => {
+  it('reconciles legacy localStorage company records against verified seeds without duplicating or dropping overrides', () => {
+    const legacy = [
+      {
+        id: 'custom-rzp-id',
+        company_name: 'Razorpay',
+        ats_provider: 'greenhouse',
+        board_identifier: 'razorpaysoftwareprivatelimited',
+        test_status: 'unverified',
+        notes: 'Keep my custom note',
+        cities: ['Bengaluru', 'Remote']
+      },
+      {
+        id: 'custom-user-co',
+        company_name: 'My Custom Startup',
+        ats_provider: 'unknown',
+        source_status: 'manual_only',
+        notes: 'Added manually'
+      },
+      {
+        id: 'override-groww',
+        company_name: 'Groww',
+        ats_provider: 'greenhouse',
+        board_identifier: 'groww',
+        source_status: 'manual_only',
+        userStatusOverride: true
+      }
+    ];
+
+    const merged = reconcileCompanyRegistry(legacy);
+    const rzp = merged.filter((c) => c.company_name === 'Razorpay');
+    expect(rzp).toHaveLength(1);
+    expect(rzp[0].id).toBe('custom-rzp-id');
+    expect(rzp[0].source_status).toBe('verified_active');
+    expect(rzp[0].notes).toBe('Keep my custom note');
+    expect(rzp[0].cities).toEqual(['Bengaluru', 'Remote']);
+
+    const groww = merged.find((c) => c.company_name === 'Groww');
+    expect(groww.source_status).toBe('manual_only');
+
+    expect(merged.some((c) => c.company_name === 'My Custom Startup')).toBe(true);
+    const verifiedAfterSync = merged.filter((c) => c.source_status === 'verified_active');
+    expect(verifiedAfterSync.length).toBeGreaterThanOrEqual(7); // 8 seeds minus 1 explicit override
+
+    // Verify migrateStateToLatest preserves placementOS structure & reconciles companies idempotently
+    const initial = createInitialState();
+    const migrated = migrateStateToLatest(
+      { ...initial, companies: legacy },
+      createInitialState
+    );
+    expect(migrated.ok).toBe(true);
+    expect(migrated.state.companies.find((c) => c.company_name === 'Razorpay').source_status).toBe('verified_active');
+  });
+
+  it('executes ATS company batch with bounded concurrency and isolates single-company failures', async () => {
+    const batch = await runCompanyDiscoveryBatch(
+      [
+        { company_name: 'BrokenCo', ats_provider: 'greenhouse', board_identifier: 'broken', source_status: 'verified_active' },
+        { company_name: 'HealthyCo', ats_provider: 'greenhouse', board_identifier: 'healthy', source_status: 'verified_active' }
+      ],
+      {
+        concurrency: 2,
+        fetchImpl: async (url) => {
+          if (String(url).includes('/broken/')) return { ok: false, status: 500, text: async () => 'fail' };
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                jobs: [
+                  {
+                    id: 'ok-1',
+                    title: 'Junior Data Analyst',
+                    location: { name: 'Bengaluru' },
+                    absolute_url: 'https://boards.greenhouse.io/healthy/jobs/1',
+                    first_published: '2026-12-06T00:00:00Z',
+                    content: '<p>2027 batch Python SQL</p>'
+                  }
+                ]
+              })
+          };
+        }
+      }
+    );
+
+    expect(batch.results).toHaveLength(2);
+    expect(batch.results[0].ok).toBe(false);
+    expect(batch.results[1].ok).toBe(true);
+    expect(batch.jobs).toHaveLength(1);
+  });
+
+  it('validates requests and returns real discovered jobs + source reports from /api/scan-jobs handler', async () => {
+    const createMockRes = () => {
+      const out = { statusCode: 200, body: null };
+      out.status = (code) => {
+        out.statusCode = code;
+        return out;
+      };
+      out.json = (payload) => {
+        out.body = payload;
+        return out;
+      };
+      return out;
+    };
+
+    // Method check
+    const getRes = createMockRes();
+    await scanJobsHandler({ method: 'GET' }, getRes);
+    expect(getRes.statusCode).toBe(405);
+
+    // Reject arbitrary external URLs
+    const badRes = createMockRes();
+    await scanJobsHandler({ method: 'POST', body: { targetUrl: 'https://evil.example/steal' } }, badRes);
+    expect(badRes.statusCode).toBe(400);
+
+    // Valid POST scan returns real jobs & per-source diagnostics without crashing on Reddit 403
+    const okRes = createMockRes();
+    await scanJobsHandler(
+      {
+        method: 'POST',
+        body: { includeAts: true, includeYc: true, includeReddit: true, subreddits: ['developersIndia', 'not_allowed_sub'] }
+      },
+      okRes,
+      {
+        companies: [
+          { company_name: 'Razorpay', ats_provider: 'greenhouse', board_identifier: 'razorpay', source_status: 'verified_active' }
+        ],
+        fetchImpl: async (url) => {
+          if (String(url).includes('greenhouse.io')) {
+            return {
+              ok: true,
+              status: 200,
+              text: async () =>
+                JSON.stringify({
+                  jobs: [
+                    {
+                      id: 'rzp-99',
+                      title: 'Associate Software Engineer',
+                      location: { name: 'Bengaluru' },
+                      absolute_url: 'https://boards.greenhouse.io/razorpay/jobs/99',
+                      first_published: '2026-12-06T00:00:00Z',
+                      content: '<p>2027 batch freshers Java Python</p>'
+                    }
+                  ]
+                })
+            };
+          }
+          if (String(url).includes('hn.algolia.com')) {
+            return { ok: true, status: 200, json: async () => ({ hits: [] }) };
+          }
+          if (String(url).includes('reddit.com')) {
+            return { ok: false, status: 403, json: async () => ({}) };
+          }
+          return { ok: false, status: 404, text: async () => '' };
+        }
+      }
+    );
+
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.body.ok).toBe(true);
+    expect(okRes.body.executionMode).toBe('vercel_api');
+    expect(okRes.body.jobs.some((j) => j.title === 'Associate Software Engineer')).toBe(true);
+    const redditReports = okRes.body.sourceReports.filter((r) => String(r.sourceId).startsWith('reddit:'));
+    expect(redditReports).toHaveLength(1); // disallowed sub stripped cleanly
+    expect(redditReports[0].operationalStatus).toBe('rate_limited_or_blocked');
+  });
+
+  it('renders Scanned Listings cards with clickable links and expandable descriptions in Scan Report', async () => {
+    const state = createInitialState();
+    state.companies = [];
+    const longDesc = '2027 batch fresher opening for Python and SQL engineers in Bengaluru. ' + 'A'.repeat(260);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      if (String(url).includes('127.0.0.1:3001')) {
+        throw new Error('bridge offline');
+      }
+      if (String(url).includes('hn.algolia.com/api/v1/search_by_date')) {
+        return { ok: true, status: 200, json: async () => ({ hits: [{ objectID: '888' }] }) };
+      }
+      if (String(url).includes('hn.algolia.com/api/v1/items/888')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            children: [
+              {
+                id: 889,
+                created_at: new Date().toISOString(),
+                text: `Acme AI | Junior Backend Engineer | Bengaluru, India | ${longDesc}`
+              }
+            ]
+          })
+        };
+      }
+      if (String(url).includes('reddit.com')) {
+        return { ok: false, status: 403, json: async () => ({}) };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    });
+
+    try {
+      render(<JobsView state={state} mutateState={(fn) => fn(state)} addToast={vi.fn()} onNavigate={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Scan for Jobs/i }));
+      const report = await screen.findByTestId('scan-report-drawer');
+      const resultsList = within(report).getByTestId('scan-results-list');
+      expect(within(resultsList).getByText('Junior Backend Engineer')).toBeInTheDocument();
+      const postLink = within(resultsList).getByRole('link', { name: /View original post/i });
+      expect(postLink).toHaveAttribute('href', 'https://news.ycombinator.com/item?id=889');
+
+      // Expand full description toggle reveals complete text
+      const expandBtn = within(resultsList).getByRole('button', { name: /Expand full description/i });
+      fireEvent.click(expandBtn);
+      expect(within(resultsList).getByRole('button', { name: /Collapse description/i })).toBeInTheDocument();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('distinguishes HTTP errors and malformed JSON cleanly in runDeployedScan and runLocalBridgeScan', async () => {
+    const httpErr = await runDeployedScan({}, { fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ ok: false, error: 'Upstream timeout' }) }) });
+    expect(httpErr.ok).toBe(false);
+    expect(httpErr.httpError).toBe(true);
+    expect(httpErr.error).toBe('Upstream timeout');
+
+    const badJson = await runLocalBridgeScan({}, { fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json'); } }) });
+    expect(badJson.ok).toBe(false);
+    expect(badJson.malformedJson).toBe(true);
   });
 });

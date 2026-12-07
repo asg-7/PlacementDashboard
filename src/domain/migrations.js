@@ -22,6 +22,7 @@ import {
   createLearningResource,
   createResourceProgress
 } from './canonicalModel.js';
+import { reconcileCompanyRegistry } from './companyRegistry.js';
 import { SEED_LEARNING_RESOURCES } from '../data/learningResources.js';
 
 export function parseSchemaVersion(version) {
@@ -68,7 +69,10 @@ export function migrateStateToLatest(rawState, createEmptyStateFn) {
     : base.jobs;
 
   const migratedCompanies = Array.isArray(rawState.companies)
-    ? rawState.companies.map((c, idx) => createCompany(c, idx))
+    ? reconcileCompanyRegistry(
+        rawState.companies.map((c, idx) => createCompany(c, idx)),
+        base.companies
+      )
     : base.companies;
 
   const migratedApplications = Array.isArray(rawState.applications)

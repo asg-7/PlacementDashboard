@@ -37,13 +37,13 @@ export async function fetchYcJobs({
     if (!searchResp.ok) {
       return {
         source: 'yc',
-        sourceName: 'Y Combinator / HN Who is Hiring',
+        sourceName: 'Hacker News — Who is Hiring (community thread)',
         operationalStatus: 'error',
         success: false,
         fetchedAt: nowIso,
         retrievedCount: 0,
         jobs: [],
-        error: `YC/HN search returned HTTP ${searchResp.status}`
+        error: `HN search returned HTTP ${searchResp.status}`
       };
     }
     const searchJson = await searchResp.json();
@@ -51,7 +51,7 @@ export async function fetchYcJobs({
     if (!storyId) {
       return {
         source: 'yc',
-        sourceName: 'Y Combinator / HN Who is Hiring',
+        sourceName: 'Hacker News — Who is Hiring (community thread)',
         operationalStatus: 'healthy',
         success: true,
         fetchedAt: nowIso,
@@ -67,13 +67,13 @@ export async function fetchYcJobs({
     if (!itemResp.ok) {
       return {
         source: 'yc',
-        sourceName: 'Y Combinator / HN Who is Hiring',
+        sourceName: 'Hacker News — Who is Hiring (community thread)',
         operationalStatus: 'error',
         success: false,
         fetchedAt: nowIso,
         retrievedCount: 0,
         jobs: [],
-        error: `YC/HN thread returned HTTP ${itemResp.status}`
+        error: `HN thread returned HTTP ${itemResp.status}`
       };
     }
     const thread = await itemResp.json();
@@ -89,22 +89,36 @@ export async function fetchYcJobs({
       const segments = plain.split('|').map((s) => s.trim());
       const company = (segments[0] || firstLine.slice(0, 45) || 'YC Startup').slice(0, 60);
       const title = (segments[1] || 'Software / Data / ML Engineer').slice(0, 90);
-      const location = (segments.find((s) => /\b(india|bengaluru|bangalore|remote|hyderabad|pune|mumbai)\b/i.test(s)) || 'Remote / India').slice(0, 60);
+      const hasIndiaSignal = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|kolkata|bhubaneswar)\b/i.test(plain);
+      const locationSegment = segments.find((s) =>
+        /\b(india|bengaluru|bangalore|remote|hyderabad|pune|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai)\b/i.test(s)
+      );
+      const location = (locationSegment || (hasIndiaSignal ? 'India' : 'Remote (region unclear)')).slice(0, 60);
       const urlMatch = plain.match(/https?:\/\/[^\s)>"']+/i);
       const listingUrl = `https://news.ycombinator.com/item?id=${c.id}`;
-      const applyUrl = urlMatch ? urlMatch[0] : listingUrl;
+      // Do not treat arbitrary first URL in an HN comment as guaranteed direct apply link unless clearly separated
+      const extractedExternalUrl = urlMatch && urlMatch[0] !== listingUrl ? urlMatch[0] : '';
       const locInfo = classifyLocationPriority(location);
       const employmentType = /\bintern\b/i.test(plain) ? 'internship' : 'full_time';
-      const elig = classifyJobEligibility({ title, description: plain, location: locInfo.normalizedLocation, employmentType }, settings);
+      const rawElig = classifyJobEligibility({ title, description: plain, location: locInfo.normalizedLocation, employmentType }, settings);
+      const ambiguousRemoteOnly = !hasIndiaSignal && /\bremote\b/i.test(plain);
+      const effectiveEligLabel =
+        ambiguousRemoteOnly && (rawElig.label === 'eligible' || rawElig.label === 'likely_eligible')
+          ? 'unclear'
+          : rawElig.label;
+      const effectiveEligExplanation =
+        ambiguousRemoteOnly && effectiveEligLabel === 'unclear'
+          ? 'Remote posting without explicit India availability/work-authorisation details; marked for review.'
+          : rawElig.explanation;
       const expInfo = classifyExperienceBand({ title, description: plain });
       const roleInfo = inferRoleFamilyWithConfidence({ title, jobDescription: plain });
       const roleLane = inferRoleLane(title, plain);
       const seniority =
-        elig.label === 'senior' || expInfo.band === '3_plus'
+        effectiveEligLabel === 'senior' || expInfo.band === '3_plus'
           ? 'senior'
           : employmentType === 'internship'
             ? 'internship'
-            : ['eligible', 'likely_eligible'].includes(elig.label) || ['fresher', '0_1', '0_2'].includes(expInfo.band)
+            : ['eligible', 'likely_eligible'].includes(effectiveEligLabel) || ['fresher', '0_1', '0_2'].includes(expInfo.band)
               ? 'entry_level'
               : expInfo.band === '1_2'
                 ? 'junior_mid'
@@ -116,7 +130,7 @@ export async function fetchYcJobs({
         id: `yc-hn-${c.id}`,
         company,
         title,
-        officialApplicationUrl: applyUrl,
+        officialApplicationUrl: extractedExternalUrl,
         canonicalJobUrl: listingUrl,
         sourceUrl: listingUrl,
         provider: 'yc',
@@ -138,12 +152,14 @@ export async function fetchYcJobs({
         salaryStatus: sal.disclosureStatus === 'disclosed' ? 'employer-provided' : 'undisclosed',
         disclosedSalaryRange: sal.disclosureStatus === 'disclosed' ? sal.summary : '',
         postingDate: c.created_at ? c.created_at.slice(0, 10) : '',
-        eligibilityResult: elig.label,
-        eligibilityDisplayLabel: elig.displayLabel,
-        eligibilityExplanation: elig.explanation,
+        postingDateReliability: c.created_at ? 'publish_date' : 'missing',
+        eligibilityResult: effectiveEligLabel,
+        eligibilityDisplayLabel: rawElig.displayLabel,
+        eligibilityExplanation: effectiveEligExplanation,
         verificationLevel: 'unverified',
         nowIso
       });
+      job.applicationLinkConfidence = extractedExternalUrl ? 'extracted_external_url' : 'none';
       job.sources = [
         createJobSource({
           canonical_job_id: job.canonical_job_id,
@@ -161,18 +177,19 @@ export async function fetchYcJobs({
 
     return {
       source: 'yc',
-      sourceName: 'Y Combinator / HN Who is Hiring',
+      sourceName: 'Hacker News — Who is Hiring (community thread)',
       operationalStatus: 'healthy',
       success: true,
       fetchedAt: nowIso,
-      retrievedCount: jobs.length,
+      retrievedCount: comments.length,
+      parsedRetainedCount: jobs.length,
       jobs,
       error: null
     };
   } catch (err) {
     return {
       source: 'yc',
-      sourceName: 'Y Combinator / HN Who is Hiring',
+      sourceName: 'Hacker News — Who is Hiring (community thread)',
       operationalStatus: 'error',
       success: false,
       fetchedAt: nowIso,

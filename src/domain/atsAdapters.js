@@ -437,16 +437,30 @@ export async function fetchCompanySourceWithAdapter(company, options = {}) {
 }
 
 /**
- * Discovers across a registry without letting one failure halt other providers.
+ * Discovers across a registry with bounded concurrency without letting one failure halt other providers.
  */
 export async function runCompanyDiscoveryBatch(companies = [], options = {}) {
-  const results = [];
-  const allJobs = [];
+  const list = Array.isArray(companies) ? companies : [];
+  const maxWorkers = Math.min(4, Math.max(1, Number(options.concurrency) || 4));
+  const results = new Array(list.length);
+  let cursor = 0;
 
-  for (const company of companies) {
-    const res = await fetchCompanySourceWithAdapter(company, options);
-    results.push(res);
-    if (res.ok && res.jobs.length > 0) {
+  async function worker() {
+    while (cursor < list.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await fetchCompanySourceWithAdapter(list[idx], options);
+    }
+  }
+
+  if (list.length > 0) {
+    const workers = Array.from({ length: Math.min(maxWorkers, list.length) }, () => worker());
+    await Promise.all(workers);
+  }
+
+  const allJobs = [];
+  for (const res of results) {
+    if (res?.ok && res.jobs.length > 0) {
       allJobs.push(...res.jobs);
     }
   }
@@ -455,11 +469,11 @@ export async function runCompanyDiscoveryBatch(companies = [], options = {}) {
     results,
     jobs: allJobs,
     counts: {
-      total: companies.length,
-      verified_active: results.filter((r) => r.ok).length,
-      failed: results.filter((r) => !r.ok && r.sourceStatus === 'failed').length,
-      manual_only: results.filter((r) => r.sourceStatus === 'manual_only').length,
-      unverified: results.filter((r) => r.sourceStatus === 'unverified').length
+      total: list.length,
+      verified_active: results.filter((r) => r?.ok).length,
+      failed: results.filter((r) => !r?.ok && r?.sourceStatus === 'failed').length,
+      manual_only: results.filter((r) => r?.sourceStatus === 'manual_only').length,
+      unverified: results.filter((r) => r?.sourceStatus === 'unverified').length
     }
   };
 }
