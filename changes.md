@@ -853,3 +853,122 @@ This work is complete only when:
 - All tests, lint and build pass.
 
 **Final instruction to the coding agent:** Make the smallest compatible changes that satisfy this document. Inspect and reuse the existing functions before creating new ones. If a requested source cannot be accessed through a permitted and reliable method, implement the honest saved-search/manual-capture fallback and document the limitation. Do not invent an API, scrape around a block, or rewrite the working fetch architecture.
+
+
+---
+
+## 16. Mandatory CI repair — Fetch Verified ATS Jobs workflow is failing
+
+**This is a confirmed existing production-workflow failure, not a hypothetical improvement. Fix it before adding new job sources.**
+
+### 16.1 Evidence from GitHub Actions
+
+The scheduled workflow `.github/workflows/fetch-jobs.yml` has failed repeatedly:
+
+- Run #5, commit `1b4f0dfbb84abc6e2f3cae9fe321f0f9ff031b14`, failed on 2026-12-06.
+- Run #6, commit `9dff2c6e6e477fd2d1f1cc5303daf9f8c904f375`, failed on 2026-12-07.
+- Both failures stop at the `Fetch verified ATS feeds` step before any ATS request is made.
+- Exact fatal error:
+
+```
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'lz-string'
+imported from src/utils/jdCompression.js
+code: ERR_MODULE_NOT_FOUND
+Node.js v20.20.2
+Process completed with exit code 1.
+```
+
+The dependency is already declared in `package.json` and `package-lock.json`. The scheduled workflow is simply executing `node scripts/fetch-jobs.mjs` without first installing npm dependencies. `actions/setup-node` with `cache: npm` configures/restores the npm cache; it does **not** install project dependencies.
+
+The screenshot's Node.js 20 deprecation warning is separate and non-fatal. GitHub reports that the current `actions/checkout@v4` and `actions/setup-node@v4` action runtimes target Node 20 and are being forced onto Node 24. Clean this up as part of the workflow repair, but do not mistake it for the cause of the failed job.
+
+### 16.2 Exact required fix
+
+**File:** `.github/workflows/fetch-jobs.yml`
+
+Keep the current workflow name, cron schedule, manual dispatch trigger, job name, permissions, fetch script, and feed output paths.
+
+Update the action versions to Node-24-compatible maintained major versions:
+- `actions/checkout@v5`
+- `actions/setup-node@v6`
+
+Set the project runtime to Node 24 in `setup-node` and retain npm caching.
+
+**Insert a dependency-install step after Setup Node.js and before running the fetch script:**
+
+```yaml
+      - name: Install dependencies
+        run: npm ci
+```
+
+The resulting step order must be:
+
+1. Checkout repository.
+2. Setup Node.js 24 with npm cache.
+3. Install dependencies using `npm ci`.
+4. Run the existing `node scripts/fetch-jobs.mjs`.
+5. Commit updated feed datasets if changed.
+
+Use `npm ci`, not `npm install`: the committed `package-lock.json` is the reproducible dependency contract. Do not add a second package manager or install only `lz-string` manually. The fetch script imports modules which transitively depend on project packages; install the full locked dependency tree.
+
+### 16.3 Repair the CI workflow consistently
+
+**File:** `.github/workflows/ci.yml`
+
+This workflow already has an `npm ci` step, so it does not share the missing-dependency bug. However, it uses the same deprecated action majors and Node 20 runtime.
+
+Update it consistently:
+- `actions/checkout@v5`
+- `actions/setup-node@v6`
+- `node-version: 24`
+
+Keep its existing `npm ci`, lint, Vitest, Playwright Chromium install, E2E and production build steps. Do not remove or weaken any test to make the workflow green.
+
+### 16.4 Add a preflight dependency check
+
+**File:** `scripts/fetch-jobs.mjs` (or a small dedicated preflight script if this fits the repository's conventions better)
+
+Add a clear early dependency/preflight check only if it can be implemented without duplicating package-manager behaviour. The normal workflow should install dependencies with `npm ci`; the fetch script should not attempt to install packages itself.
+
+If a dependency is absent, fail with an actionable message such as:
+
+```
+Dependencies are not installed. Run npm ci before running the ATS feed fetch.
+```
+
+Do not catch and suppress `ERR_MODULE_NOT_FOUND` and then continue with an empty feed. A missing dependency must fail loudly before writing any output files.
+
+### 16.5 Preserve feed safety
+
+The workflow repair must not change the ATS data collection logic.
+
+- Do not edit the ATS provider adapters to work around the missing package.
+- Do not remove the `lz-string` dependency or rewrite JD compression as part of this fix.
+- Do not replace compressed JDs with empty strings.
+- Do not write empty feed files after an import/dependency failure.
+- Do not change the deduplication, source-health or retention logic.
+- The existing commit step must continue to commit only the six existing feed data files.
+- Keep `contents: write` permission because the workflow pushes updated feed snapshots.
+
+### 16.6 CI acceptance tests
+
+After updating both workflow files:
+
+1. Run `npm ci` from a clean checkout using Node 24.
+2. Run `node scripts/fetch-jobs.mjs` and confirm the `lz-string` import resolves.
+3. Confirm the script completes and writes the expected public and data mirror files.
+4. Confirm a dependency-install failure stops before the fetch script and does not overwrite the last good feed.
+5. Run `npm run lint`.
+6. Run `npm run test`.
+7. Run `npx playwright install --with-deps chromium`.
+8. Run `npm run test:e2e`.
+9. Run `npm run build`.
+10. Trigger **Fetch Verified ATS Jobs** manually from GitHub Actions and verify the complete workflow is green.
+11. Confirm the commit step still behaves correctly when there are no feed changes.
+12. Confirm both scheduled and manual-dispatch runs work.
+
+Do not mark this repair complete merely because the CI workflow is green. The **Fetch Verified ATS Jobs** workflow itself must pass, because it is the workflow that maintains the live job feed.
+
+### 16.7 Priority
+
+This is **P0 — fix before all source expansion and Jobs UI work**. Until this scheduled workflow works, the live feed can become stale even though the app itself loads correctly.
