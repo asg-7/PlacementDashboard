@@ -1,6 +1,14 @@
 {
   "failures": [
     {
+      "timestamp": "2026-12-09T13:02:13.707Z",
+      "sourceName": "Zeta",
+      "atsType": "lever",
+      "error": "Request timed out",
+      "environment": "github_actions",
+      "retainedPreviousCount": 5
+    },
+    {
       "timestamp": "2026-12-07T14:22:41.240Z",
       "sourceName": "Zeta",
       "atsType": "lever",
